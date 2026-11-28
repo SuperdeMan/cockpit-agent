@@ -315,15 +315,21 @@ _STOCK_INDEX_QUALIFIED = ("创业板", "科创", "沪深", "日经", "富时", "
 
 
 _NEWS_REQUEST_PREFIX = r"(?:(?:请|麻烦|帮我|给我|我想要|我想|我要|现在|再)\s*)*"
-_NEWS_OBJECT = r"[^，,。！？!?；;\n]{0,24}?(?:新闻(?:联播)?|头条)(?:频道|节目)?"
+_NEWS_NOUN = r"(?:新闻(?:联播)?|头条)(?:频道|节目|广播|播报)?"
+_NEWS_OBJECT = r"[^，,。！？!?；;\n]{0,24}?" + _NEWS_NOUN
+# 单字「关/停/听/放」也会是名词的开头（关税、停电、听证会、放假）。只有一眼可辨的节目或指代才就地执行。
+_NEWS_SHORT_OBJECT = (
+    r"(?:(?:一下|一?段|一?条|点|些|这条|那条|今天|今日|最新|早间|晚间|本地|国内|国际|"
+    r"体育|财经|科技|娱乐|时政|社会|汽车|热点|的)\s*){0,4}" + _NEWS_NOUN)
 _NEWS_END = r"(?:吧|一下|了)?[。！!]?"
 _NEWS_PLAY = re.compile(
-    _NEWS_REQUEST_PREFIX + r"(?:播放|播报|收听|听听|听|放|播|打开|来一?段)(?!说|过|了|员|记录)"
-    + _NEWS_OBJECT + _NEWS_END)
+    _NEWS_REQUEST_PREFIX + r"(?:(?:播放(?!量|记录|历史)|播报(?!员)|收听|听听|打开|来一?段)(?!过|了)"
+    + _NEWS_OBJECT + r"|(?:听|放|播)" + _NEWS_SHORT_OBJECT
+    + r"|(?:我想|我要)听(?!说|过|了)" + _NEWS_OBJECT + r")" + _NEWS_END)
 _NEWS_STOP_VERB = r"(?:停止(?:播放|收听|播报)?|暂停(?:播放|收听|播报)?|关闭|关掉|停掉|关|停)"
 _NEWS_STOP = re.compile(
-    _NEWS_REQUEST_PREFIX + r"(?:" + _NEWS_STOP_VERB + r"(?!于|注)" + _NEWS_OBJECT
-    + r"|(?:把)?" + _NEWS_OBJECT + _NEWS_STOP_VERB + r")" + _NEWS_END)
+    _NEWS_REQUEST_PREFIX + r"(?:(?:停止|暂停)(?:播放|收听|播报)" + _NEWS_OBJECT
+    + r"|" + _NEWS_STOP_VERB + _NEWS_SHORT_OBJECT + r"|(?:把)?" + _NEWS_OBJECT + _NEWS_STOP_VERB + r")" + _NEWS_END)
 
 
 def classify(text: str) -> dict | None:

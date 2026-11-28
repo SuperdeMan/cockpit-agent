@@ -24,6 +24,7 @@ def test_explicit_listen_and_ambiguous_clip_keep_media_semantics():
 @pytest.mark.parametrize("text", [
     "深入调研一下第2条新闻的来龙去脉", "深入分析新闻联播的报道", "解释一下第二条新闻",
     "上一条新闻说了什么", "关于这条新闻的背景", "这条新闻会停播吗",
+    "关税新闻", "停电新闻", "听证会新闻", "放假新闻", "播放量最高的新闻",
 ])
 def test_news_as_the_subject_of_a_follow_up_never_controls_playback(text):
     result = classify(text)
@@ -33,6 +34,7 @@ def test_news_as_the_subject_of_a_follow_up_never_controls_playback(text):
 @pytest.mark.parametrize(("text", "intent"), [
     ("帮我停止播放新闻", "media.stop"), ("把体育新闻关掉", "media.stop"),
     ("请播放新闻联播", "media.play"), ("帮我播报今天的头条", "media.play"),
+    ("播放有关关税的新闻", "media.play"), ("我要听新能源汽车新闻", "media.play"),
 ])
 def test_a_spoken_news_playback_command_preserves_its_direction(text, intent):
     assert classify(text)["name"] == intent
