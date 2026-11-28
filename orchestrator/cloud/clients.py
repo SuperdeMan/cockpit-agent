@@ -4,6 +4,7 @@ Phase 1 改进：连接复用、统一超时。
 """
 from __future__ import annotations
 import logging
+import json
 import os
 import time
 from contextvars import ContextVar
@@ -16,6 +17,7 @@ from .context_view import check_current, check_context
 from runtime import capability_contract as cap_contract
 from runtime import operation
 from runtime import effect_evidence
+from runtime import selected_place
 from runtime.slots import RESULT_CONSUMED_META, STEP_ORIGIN_META
 
 logger = logging.getLogger("planner.clients")
@@ -357,7 +359,7 @@ class Clients:
         return agent_pb2_grpc.AgentStub(self._ch_agents[endpoint])
 
     @classmethod
-    def _merge_meta(cls, ctx, meta: dict | None, context_scopes=None) -> dict:
+    def _merge_meta(cls, ctx, meta: dict | None, context_scopes=None, *, intent: str = "") -> dict:
         """One projection for unary/stream/legacy after merging runtime metadata."""
         check_context(ctx)
         prefs = dict(getattr(ctx, "prefs", None) or {})
@@ -377,6 +379,11 @@ class Clients:
         # 「结果有没有后续步接着用」只由执行器按计划算（`DagExecutor.run`）
         prefs.pop(RESULT_CONSUMED_META, None)
         merged = {**prefs, **dict(meta or {})}
+        merged.pop(selected_place.META_KEY, None)
+        point = getattr(ctx, "selected_destination", None)
+        if (intent == "navigation.navigate_to" and point
+                and selected_place.selection_number(getattr(ctx, "raw_text", "")) == point["index"]):
+            merged[selected_place.META_KEY] = json.dumps(point, ensure_ascii=False)
         merged.pop("memory_epoch", None)
         merged.pop("memory_projection", None)
         if getattr(ctx, "memory_epoch", ""):
@@ -399,7 +406,6 @@ class Clients:
         if view is not None and "vehicle_state" in (context_scopes or ()):
             values, provenance = view.vehicle(consume=True, keys=context_access.VEHICLE_KEYS)
             if values:
-                import json
                 merged["vehicle_observation"] = json.dumps({
                     "version": 2, "vehicle_id": ctx.vehicle_id, "state": values,
                     "signals": {k: provenance["signals"][k] for k in values}}, separators=(",", ":"))
@@ -425,7 +431,7 @@ class Clients:
                 user_id=ctx.user_id if ctx else "",
                 vehicle_id=ctx.vehicle_id if ctx else "",
             ),
-            meta=self._merge_meta(ctx, meta, context_scopes),
+            meta=self._merge_meta(ctx, meta, context_scopes, intent=intent),
         )
 
     @staticmethod

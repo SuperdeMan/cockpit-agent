@@ -3527,9 +3527,14 @@ class PlanBuilder:
                 continue
             aid = s.get("agent_id", "")
             intent = s.get("intent", "")
+            step_id = s.get("id", f"s{len(steps)+1}")
+            if not isinstance(step_id, str) or not step_id.strip() or not isinstance(intent, str):
+                logger.warning("Non-string or empty step identity; dropping plan for retry")
+                invalid = True
+                continue
 
             # 校验 agent_id
-            if aid not in agent_map:
+            if not isinstance(aid, str) or aid not in agent_map:
                 logger.warning("Unknown agent_id in plan: %s, skipping", aid)
                 invalid = True
                 continue
@@ -3568,7 +3573,7 @@ class PlanBuilder:
 
             manifest = agent_map[aid].manifest
             step = Step(
-                id=s.get("id", f"s{len(steps)+1}"),
+                id=step_id,
                 agent_id=aid,
                 endpoint=agent_map[aid].endpoint,
                 kind=getattr(manifest, "kind", "") or "agent",

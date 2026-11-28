@@ -495,6 +495,8 @@ class PlanContext:
     # 承诺被架空——executor 按本字段限龄（MERCHANT_STORE_ANCHOR_MAX_AGE_S），
     # 0 = 来源没有时间戳（旧焦点数据），按过期处理。
     focus_places_ts: float = 0.0
+    # Only the point explicitly chosen in this request. Never persisted with the plan.
+    selected_destination: dict | None = None
     # 服务端权威的任务起点原话；不来自 Agent/LLM，不下发替代 raw_text。
     # 放在末尾以保持既有 PlanContext 位置参数契约不变。
     safety_origin_text: str = ""

@@ -9,6 +9,7 @@ import json
 import time
 
 from runtime.scope import is_scope_covered
+from runtime.selected_place import META_KEY as SELECTED_DESTINATION
 
 READ_SCOPES = {
     "profile": "profile.read",
@@ -22,7 +23,7 @@ META_FIELDS = {
     **{key: ("location", "location") for key in (
         "current_lat", "current_lng", "current_accuracy_m", "current_location_at",
         "current_location_source", "focus_destination", "focus_destination_lat",
-        "focus_destination_lng", "focus_active_route")},
+        "focus_destination_lng", "focus_active_route", SELECTED_DESTINATION)},
     "vehicle_battery": ("vehicle_state", "vehicle_state"),
     "vehicle_observation": ("vehicle_state", "vehicle_state"),
     "vision_frame_id": ("vision", "vision"),
@@ -103,6 +104,7 @@ def project_meta(ctx, meta: dict, context_scopes=()) -> dict:
         if "battery" in values:
             result["vehicle_battery"] = str(values["battery"])
     if not allowed(ctx, "profile"):
+        result.pop(SELECTED_DESTINATION, None)
         result["memory_enabled"] = "false"
         if "focus_safety_alert" in result:
             try:

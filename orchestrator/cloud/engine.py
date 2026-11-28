@@ -64,7 +64,7 @@ from runtime.session_constraints import (constraint_recall_answer, constraints_i
                                          is_pure_constraint_statement,
                                          merge_constraints, phrase_of)
 from .context import (ContextManager, active_task_live, build_context, candidate_downlink,
-                      candidate_set_for, extract_focus, merge_focus,
+                      candidate_set_for, extract_focus, merge_focus, selected_nearby_destination,
                       references_a_candidate, resolve_candidate_scope,
                       retired_candidate_hit, safety_alert_active,
                       WEATHER_CONTEXT_INTENTS, normalize_weather_city_slot,
@@ -1461,6 +1461,7 @@ class PlannerEngine:
             # 契约见 docs/design/2026-08-13-cross-turn-store-anchor.md。
             ctx.focus_places = list(
                 getattr(working_set.focus, "last_places", None) or [])
+            ctx.selected_destination = selected_nearby_destination(working_set.focus, text)
             ctx.focus_places_ts = float(
                 getattr(working_set.focus, "last_places_ts", 0.0) or 0.0)
 

@@ -32,6 +32,7 @@ from .waypoints import merged_waypoints
 from runtime import memory_projection, memory_read, voice_attestation
 from runtime.clock import hhmm as clock_hhmm
 from runtime.positions import distinct_positions, scan_positions
+from runtime.selected_place import place_point, selection_number
 from runtime.safety_signal import (DRIVER_STATE_ADVICE, alert_level,
                                    alert_resolved, alert_signal, driver_state)
 from runtime.session_constraints import constraints_in, merge_constraints, phrase_of
@@ -1230,6 +1231,26 @@ _CANDIDATE_REFERENCE_RE = re.compile(
 
 def references_a_candidate(text: str) -> bool:
     return bool(_CANDIDATE_REFERENCE_RE.match(str(text or "").strip()))
+
+
+def selected_nearby_destination(focus, text: str) -> dict | None:
+    """Resolve an explicit navigation selection against the last displayed, fresh list."""
+    index = selection_number(text)
+    if not index or getattr(focus, "last_intent", "") != "nearby.search":
+        return None
+    # No fallback to an older list if the actual latest one was replaced or expired.
+    sets = getattr(focus, "candidate_sets", None) or []
+    entry = sets[-1] if sets else None
+    if (not isinstance(entry, dict) or entry.get("is_fallback")
+            or entry.get("source_intent") != "nearby.search" or entry.get("purpose") != "list"):
+        return None
+    try:
+        if not _live_candidate_sets([entry]) or float(entry["ts"]) > time.time():
+            return None
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return None
+    items = entry.get("items") or []
+    return place_point(items[index - 1], index) if isinstance(items, list) and 0 < index <= len(items) else None
 
 
 def newest_candidate_set(focus, *, allow_fallback: bool = False) -> dict | None:

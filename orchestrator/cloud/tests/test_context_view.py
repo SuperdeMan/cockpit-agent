@@ -11,10 +11,12 @@ import pytest
 from agents._sdk.base import Context
 from orchestrator.cloud.clients import Clients
 from orchestrator.cloud.context import ContextManager, Focus, WorkingSet
+from orchestrator.cloud.context import selected_nearby_destination
 from orchestrator.cloud.context_view import ActiveViews, ContextChanged, RequestView
 from orchestrator.cloud.models import PlanContext
 from orchestrator.cloud.planning import PlanBuilder
 from runtime.context_access import allowed, project_meta
+from runtime.selected_place import META_KEY as SELECTED_DESTINATION
 from security.scopes import is_scope_covered
 
 
@@ -50,6 +52,33 @@ def test_unbound_legacy_stream_cannot_receive_sensor_meta():
     c.prefs = {"current_lat": "SECRET", "current_lng": "SECRET"}
     assert "SECRET" not in json.dumps(Clients._merge_meta(c, {}))
     assert Clients._merge_meta(c, {}, ["location"])["current_lat"] == "SECRET"
+
+
+def test_navigation_selection_uses_the_last_rendered_list_and_both_read_grants():
+    points = [{"name": "火锅(甲店)", "lat": 22.54, "lng": 113.95},
+              {"name": "火锅(乙店)", "lat": 22.58, "lng": 113.99}]
+    entry = {"source_intent": "nearby.search", "purpose": "list", "ts": time.time(), "items": points}
+    focus = Focus(last_intent="nearby.search", candidate_sets=[entry])
+    c = ctx("profile.read", "location.read")
+    c.raw_text = "就去第二家。"
+    c.selected_destination = selected_nearby_destination(focus, c.raw_text)
+    assert c.selected_destination == {"index": 2, **points[1]}
+    forged = {SELECTED_DESTINATION: "untrusted"}
+    c.prefs = forged.copy()
+    def meta(demand=("location",), intent="navigation.navigate_to"):
+        return Clients._merge_meta(c, forged, demand, intent=intent)
+    assert json.loads(meta()[SELECTED_DESTINATION]) == c.selected_destination
+    assert SELECTED_DESTINATION not in meta(demand=()) and SELECTED_DESTINATION not in meta(intent="nearby.search")
+    for text in ("就去第九家", "不去第二家", "去第二家吗？", "去第一家然后回家"):
+        assert selected_nearby_destination(focus, text) is None
+    for grant in ("profile.read", "location.read"):
+        c.granted_permissions = [grant]
+        assert SELECTED_DESTINATION not in meta()
+    focus.candidate_sets.append({**entry, "is_fallback": True})
+    assert selected_nearby_destination(focus, c.raw_text) is None
+    entry["ts"] -= 3600
+    focus.candidate_sets = [entry]
+    assert selected_nearby_destination(focus, c.raw_text) is None
 
 
 def test_pinned_focus_does_not_override_field_permissions():

@@ -8,6 +8,7 @@
 起点是用户能说了算的一维。**
 """
 import asyncio
+import json
 
 from agents._sdk.testing import make_context, run_handle
 from agents.navigation.src.agent import NavigationAgent
@@ -48,6 +49,37 @@ def _estimate(agent, slots, raw_text, meta=None):
     return asyncio.run(run_handle(agent, "navigation.estimate", slots=slots,
                                   raw_text=raw_text, ctx=make_context(),
                                   meta=dict(meta if meta is not None else _HERE)))
+
+
+def test_navigation_goes_to_the_exact_displayed_point_for_an_explicit_ordinal():
+    agent, calls = _agent(search_results=[])
+    slot = {"destination": "上一轮列表的第二项"}
+    point = {"index": 2, "name": "火锅(乙店)", "lat": 22.58, "lng": 113.99}
+    async def go(extra):
+        return await run_handle(agent, "navigation.navigate_to", slots=slot, raw_text="就去第二家",
+                                ctx=make_context(), meta={**_HERE, **extra})
+    ok = asyncio.run(go({"focus_selected_destination": json.dumps(point)}))
+    assert len(ok.actions) == 1 and ok.actions[0]["type"] == "navigate"
+    assert ok.ui_card["destination"] == point["name"]
+    assert ok.ui_card["destination_loc"] == {"lat": point["lat"], "lng": point["lng"]}
+    assert calls["search"] == []
+    for raw in ("null", "broken", json.dumps({**point, "index": 1}), json.dumps({**point, "lng": 300})):
+        miss = asyncio.run(go({"focus_selected_destination": raw}))
+        assert not miss.actions and miss.missing_slots == ["destination"]
+    assert calls["search"] == []
+
+
+def test_a_resumed_navigation_prompt_can_still_use_its_own_numbered_choices():
+    from unittest.mock import AsyncMock
+    from runtime.slots import STEP_ORIGIN_META
+    agent, calls = _agent()
+    ctx = make_context()
+    ctx.load_shared_state = AsyncMock(return_value={"items": [
+        {"name": "远处", "lat": 26, "lng": 116}, {"name": "近处", "lat": 22.56, "lng": 113.97}]})
+    ctx.save_shared_state = AsyncMock()
+    res = asyncio.run(run_handle(agent, "navigation.navigate_to", slots={"destination": "第二个"},
+                                 raw_text="就去第二个", ctx=ctx, meta={**_HERE, STEP_ORIGIN_META: "导航去地标"}))
+    assert res.ui_card["destination"] == "近处" and calls["search"] == []
 
 
 def test_estimate_answers_the_number_and_never_navigates():

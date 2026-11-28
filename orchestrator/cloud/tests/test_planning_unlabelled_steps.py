@@ -81,3 +81,11 @@ def test_ambiguous_unlabelled_plans_are_still_rejected(refs, steps):
 def test_an_id_at_the_top_level_means_the_values_are_misplaced(refs):
     catalog, nav, _ = refs
     assert _parse(catalog, [{"slots": {"destination": "厦门火车站"}, "capability_ref": nav}], id="s1") is None
+
+
+@pytest.mark.parametrize("bad_id", [["s1", "s1"], {}, 1, None, " "])
+def test_malformed_explicit_id_rejects_the_whole_plan_and_allows_retry(refs, bad_id):
+    catalog, nav, charging = refs
+    steps = [{"id": "s2", "capability_ref": charging, "slots": {}, "depends_on": ["s1"], "slot_refs": {}},
+             {"id": bad_id, "capability_ref": nav, "slots": {}, "depends_on": [], "slot_refs": {}}]
+    assert _parse(catalog, steps) is None

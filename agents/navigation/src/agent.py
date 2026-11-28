@@ -19,6 +19,7 @@ from agents._sdk.location import (LOCAL_RADIUS_KM, NOT_FOUND_FOLLOW_UP, current_
                                   location_age_s, location_is_stale, rough_km)
 from agents._sdk.provenance import attach
 from runtime.vehicle_reading import Reading
+from runtime import selected_place
 from runtime.charger_swap import (
     asks_to_swap_charger, carries_charger_name, charger_name_probe, is_charger_name, is_generic_charger_word, names_stop,
 )
@@ -1126,15 +1127,30 @@ class NavigationAgent(BaseAgent):
 
     async def _navigate_to(self, intent, ctx, meta) -> AgentResult:
         dest = intent.slots.get("destination", "").strip()
+        raw_text = (intent.raw_text or "").strip()
+        index = selected_place.selection_number(raw_text)
         # 借名歧义的续接：「第一个」/ 点选的名字 ⇒ 用户选中的那个具体地点（`agents._sdk.dest_choice`），不再重新搜
-        choice = await resolve_choice(ctx, NAVIGATION_DEST_CHOICES, dest)
+        if index:
+            try:
+                item = json.loads((meta or {}).get(selected_place.META_KEY, "null"))
+            except (ValueError, TypeError):
+                item = None
+            choice = (selected_place.place_point(item, index)
+                      if isinstance(item, dict) and item.get("index") == index else None)
+            if not choice and (meta or {}).get(STEP_ORIGIN_META):
+                # This step is resuming its own destination prompt. Its stored options have priority over a map lookup.
+                choice = await resolve_choice(ctx, NAVIGATION_DEST_CHOICES, f"第{index}个")
+            if not choice:
+                return AgentResult(status=NEED_SLOT, speech="我没有找到这次要去的那一项。您想去哪里？",
+                                   missing_slots=["destination"])
+        else:
+            choice = await resolve_choice(ctx, NAVIGATION_DEST_CHOICES, dest)
         chosen = None
         if choice:
             dest = choice["name"]
             if choice.get("lat") is not None:
                 chosen = POI(id="dest_choice", name=choice["name"], address=choice.get("address", ""),
                              lat=float(choice["lat"]), lng=float(choice["lng"]))
-        raw_text = (intent.raw_text or "").strip()
         if not choice:
             dest = self._restore_anchor(dest, raw_text)
         # 批 E：只说了从哪出发 ⇒ 目的地必须来自这句话或会话（planner 编的、原话兜底搜回起点的都不算）
