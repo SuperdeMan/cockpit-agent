@@ -235,6 +235,14 @@ def test_membership_store_does_not_silently_choose_another_city_or_an_office():
     assert found == [far]
 
 
+def test_an_unrelated_named_membership_business_keeps_its_map_category():
+    name = "青叶瑜伽会员店"
+    studio = _shop(name, "体育休闲服务;健身中心", 1.2)
+    _, found = asyncio.run(_guessing_agent(_KeyedPoi(near={name: [studio]}), [])
+                           ._find_destination(name, dict(META), near=HERE))
+    assert found == [studio]
+
+
 def test_a_category_name_scans_the_near_results_for_its_kind():
     """真栈近处候选（2026-10-04）：深圳市儿童医院排第 8，前面是诊所、儿童诊所、妇幼保健院、它自己的科室。"""
     near = [_CLINIC, _shop("深圳小米熊儿童诊所", "医疗保健服务;医疗保健服务场所;医疗保健服务场所", 3.7),

@@ -1008,6 +1008,7 @@ class NavigationAgent(BaseAgent):
 
     # 仓储会员店的口语和地图写法。检索时用品牌和商超业态一起核对。
     _MEMBERSHIP_MARKETS = ("会员店", "会员商店")
+    _WAREHOUSE_NAMES = tuple("山姆" + suffix for suffix in _MEMBERSHIP_MARKETS)
 
     # 设施类目关键词：这类搜索按本步关键词如实搜附近，不走整句地标解析、不自动导航
     _CATEGORY_MARKERS = (
@@ -2727,7 +2728,7 @@ class NavigationAgent(BaseAgent):
         """
         q = self._place_key(description)
         if (near is None or top is None or not q or not (top.lat and top.lng)
-                or self._is_category_search(description) or description.endswith(self._MEMBERSHIP_MARKETS)
+                or self._is_category_search(description) or description.endswith(self._WAREHOUSE_NAMES)
                 or self._beyond_local_radius(top, near) is not None
                 or (q in (self._place_key(top.name), self._bare_name(top))
                     and self._rough_km(near.lat, near.lng, top.lat, top.lng) * 1000 <= _CITY_RADIUS_M)
@@ -2828,6 +2829,9 @@ class NavigationAgent(BaseAgent):
         q = (query or "").strip()
         for suffix, expect in cls._DEST_CATEGORY_ANCHORS:
             if q.endswith(suffix) and len(q) > len(suffix):
+                # The verified warehouse aliases do not classify unrelated membership businesses as supermarkets.
+                if suffix in cls._MEMBERSHIP_MARKETS and not q.endswith(cls._WAREHOUSE_NAMES):
+                    continue
                 return suffix, expect
         return None
 
@@ -2842,7 +2846,7 @@ class NavigationAgent(BaseAgent):
             return d
         rest = raw[raw.index(d) + len(d):]
         for suffix, _expect in cls._DEST_CATEGORY_ANCHORS:
-            if rest.startswith(suffix):
+            if rest.startswith(suffix) and cls._category_anchor(d + suffix):
                 return d + suffix
         return d
 
@@ -3213,7 +3217,7 @@ class NavigationAgent(BaseAgent):
     def _cross_city_ok(cls, description: str, poi, near) -> bool:
         """带类目词的查询（医院 / 银行 / 超市…）要的是这一类里近的那个：本地半径外的结果只有原话点了它所在城市才采信
         （「北京儿童医院」去北京，「儿童医院」不去）。不带类目词的具名地点（黄鹤楼）不受此限。"""
-        if (not (cls._is_category_search(description) or description.endswith(cls._MEMBERSHIP_MARKETS))
+        if (not (cls._is_category_search(description) or description.endswith(cls._WAREHOUSE_NAMES))
                 or cls._beyond_local_radius(poi, near) is None):
             return True
         city = cls._place_key(getattr(poi, "city", "") or "").rstrip("市")
