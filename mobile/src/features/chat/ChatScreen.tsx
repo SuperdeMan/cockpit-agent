@@ -5,7 +5,7 @@
 //  - 视觉：Android Visual v3（方向 B）——平底 + 色调层级，顶栏 = 字标 + 状态点 + 两枚圆形入口（不再放光球，一屏一球），
 //    空对话 = 欢迎态大光球
 // AR04：配置、会话和语音控制器由 AssistantProvider 持有；本屏只呈现记录与布局。
-import { FlashList, type FlashListRef } from '@shopify/flash-list'
+import type { FlashListRef } from '@shopify/flash-list'
 import { BlurTargetView } from 'expo-blur'
 import { Link, Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -17,7 +17,7 @@ import type { Msg } from '@shared/types.ts'
 import { precedingUserText } from '../../core/session/actionSummary'
 import { emptyCandidates } from '../../core/session/candidates'
 import { followUpChips, MAX_CHIPS } from '../../core/session/followUps'
-import { followOnContentChange, lastUserMessageId, showJumpToLatest, STICK_TO_BOTTOM_THRESHOLD, timeDividers, welcomeShown } from '../../core/session/history'
+import { followOnContentChange, lastUserMessageId, showJumpToLatest, timeDividers, welcomeShown } from '../../core/session/history'
 import { buildReceipt } from '../../core/session/receipt'
 import { awaitingVerdictIds } from '../../core/session/turnView'
 import { settingsStore, type FontScalePref } from '../../core/settings/store'
@@ -28,7 +28,7 @@ import { lowPower } from '../../core/power/lowPower'
 import { usePowerFacts } from '../../core/power/usePowerFacts'
 import type { OrbState } from '../../ui/aurora'
 import { Icon, iconRuntimeAvailable, type IconName } from '../../ui/Icon'
-import { CHAT_COLUMN_MAX_WIDTH, PANE_GAP, tabletopSplit } from '../../ui/layout/sizeClass'
+import { PANE_GAP, tabletopSplit } from '../../ui/layout/sizeClass'
 import { Pill } from '../../ui/Pill'
 import { usePalette } from '../../ui/theme'
 import { RADIUS, TARGET, scale, textStyle } from '../../ui/tokens'
@@ -40,7 +40,7 @@ import { MicOrb } from './MicOrb'
 import { visibleQuickCommands } from '@/core/session/quickCommands'
 
 import { FocusDock, focusDockVisible } from './FocusDock'
-import { MessageBubble } from './MessageBubble'
+import { ChatMessageList } from './ChatMessageList'
 import { PresenceCapsule } from './PresenceCapsule'
 import { VoiceSheet } from './VoiceSheet'
 import { useAssistant, type AssistantRuntime } from '../assistant/AssistantProvider'
@@ -437,13 +437,15 @@ function ChatBody({ runtime }: { runtime: AssistantRuntime }) {
           onOrbTap={onOrbTap}
         />
       ) : (
-        <FlashList
-          ref={listRef}
+        <ChatMessageList
+          listRef={listRef}
+          p={p}
+          fontScale={settings.fontScale}
+          singleColumn={layout.mode === 'single'}
+          dividers={dividers}
           data={messages}
           onViewableItemsChanged={proactiveViewability}
           viewabilityConfig={VIEWABILITY_CONFIG}
-          // FlashList v2 聊天范式：自然序 + 从底部起渲 + 新消息自动跟底（阈值与 stickToBottom 共用一个数）
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: STICK_TO_BOTTOM_THRESHOLD, startRenderingFromBottom: true }}
           onScroll={(e) => {
             const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
             const off = Math.max(0, Math.round(contentSize.height - layoutMeasurement.height - contentOffset.y))
@@ -458,47 +460,24 @@ function ChatBody({ runtime }: { runtime: AssistantRuntime }) {
               listRef.current?.scrollToEnd({ animated: false })
             }
           }}
-          scrollEventThrottle={100}
           extraData={[core.candidates, turn.assistant?.id, p.dark, settings.fontScale, uncertainIds, draftUserId, interruptedIds, s2sIds, visionIds, turnMeta, confirmLog, reduceMotion, snapshot.driving, dividers, resentIds, layout.mode, awaitingIds]}
-          keyExtractor={(m) => m.id}
-          renderItem={({ item }) => (
-            // 单栏版式下内容列最宽 560 居中（Figma L-1 手机横屏）；竖屏手机窄于它，原样满宽
-            <View
-              style={[
-                { paddingHorizontal: 16 },
-                layout.mode === 'single' ? { width: '100%', maxWidth: CHAT_COLUMN_MAX_WIDTH + 32, alignSelf: 'center' } : null,
-              ]}
-            >
-              {dividers[item.id] ? (
-                <Text testID="time-divider" style={[textStyle('caption', settings.fontScale), { color: p.fg3, textAlign: 'center', paddingVertical: 8 }]}>
-                  {dividers[item.id]}
-                </Text>
-              ) : null}
-              <MessageBubble
-                p={p}
-                msg={item}
-                loops={loopsAnimated(motionEnv)}
-                driving={snapshot.driving}
-                fontScale={settings.fontScale}
-                chips={chipsOf(item)}
-                uncertain={uncertainIds.includes(item.id)}
-                draft={item.id === draftUserId}
-                awaiting={awaitingIds.has(item.id)}
-                interrupted={interruptedIds.includes(item.id)}
-                vision={visionIds.includes(item.id)}
-                s2s={s2sIds.includes(item.id)}
-                receipt={
-                  item.role === 'assistant'
-                    ? buildReceipt({ messages, assistant: item, turnMeta, confirmLog, vehicleId: String(vehState.vehicle_id ?? '') })
-                    : null
-                }
-                onSend={onSend}
-                onResend={resendOf(item)}
-                resent={resentIds.includes(item.id)}
-              />
-            </View>
-          )}
-          contentContainerStyle={{ paddingVertical: 10 }}
+          bubbleProps={(item) => ({
+            loops: loopsAnimated(motionEnv),
+            driving: snapshot.driving,
+            chips: chipsOf(item),
+            uncertain: uncertainIds.includes(item.id),
+            draft: item.id === draftUserId,
+            awaiting: awaitingIds.has(item.id),
+            interrupted: interruptedIds.includes(item.id),
+            vision: visionIds.includes(item.id),
+            s2s: s2sIds.includes(item.id),
+            receipt: item.role === 'assistant'
+              ? buildReceipt({ messages, assistant: item, turnMeta, confirmLog, vehicleId: String(vehState.vehicle_id ?? '') })
+              : null,
+            onSend,
+            onResend: resendOf(item),
+            resent: resentIds.includes(item.id),
+          })}
         />
       )}
       </BlurTargetView>

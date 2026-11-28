@@ -78,7 +78,7 @@ function NoteRow({ p, text, tone, testID }: { p: Palette; text: string; tone?: s
   )
 }
 
-type DevHref = '/state-gallery' | '/card-gallery' | '/presence-trail' | '/turn-timeline' | '/native-spike' | '/blur-spike' | '/capture-status' | '/debug' | '/voice-spike'
+type DevHref = '/state-gallery' | '/card-gallery' | '/chat-benchmark' | '/presence-trail' | '/turn-timeline' | '/native-spike' | '/blur-spike' | '/capture-status' | '/debug' | '/voice-spike'
 
 /** 入口行（Figma ListItem/Kind=Link）：accent 标题，整行可点；路由仍是 expo-router 的 Link（href 留在树上） */
 function LinkRow({ p, href, title, subtitle }: { p: Palette; href: DevHref | '/onboarding'; title: string; subtitle?: string }) {
@@ -1015,6 +1015,7 @@ export function SettingsScreen() {
           <NoteRow p={p} text="只读的取证屏与画廊：不采集、不播放、不发送。报问题时把底部的构建行一起抄上。" />
           <LinkRow p={p} href="/state-gallery" title="状态画廊" />
           <LinkRow p={p} href="/card-gallery" title="卡片画廊" />
+          {dev ? <LinkRow p={p} href="/chat-benchmark" title="长对话压测" /> : null}
           <LinkRow p={p} href="/presence-trail" title="在场轨迹" />
           <LinkRow p={p} href="/turn-timeline" title="轮次时间线" />
           <LinkRow p={p} href="/native-spike" title={dev ? '原生状态与触感测试' : '原生状态'} />

@@ -70,6 +70,7 @@ export default function RootLayout() {
       <Stack.Screen name="voice-spike" options={{ title: '调试 · 语音 spike' }} />
       {/* 打磨批 B（评审 D1 / D2）：这些页只从「开发者选项」进；标题去掉内部代号 */}
       <Stack.Screen name="card-gallery" options={{ title: '卡片画廊' }} />
+      <Stack.Screen name="chat-benchmark" options={{ title: '长对话压测' }} />
       <Stack.Screen name="state-gallery" options={{ title: '状态画廊' }} />
       <Stack.Screen name="presence-trail" options={{ title: '在场轨迹' }} />
       <Stack.Screen name="capture-status" options={{ title: '采集状态（JSON）' }} />
