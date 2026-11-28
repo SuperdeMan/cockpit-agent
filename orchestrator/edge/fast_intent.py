@@ -314,6 +314,18 @@ _STOCK_TERMS = (
 _STOCK_INDEX_QUALIFIED = ("创业板", "科创", "沪深", "日经", "富时", "中证", "北证")
 
 
+_NEWS_REQUEST_PREFIX = r"(?:(?:请|麻烦|帮我|给我|我想要|我想|我要|现在|再)\s*)*"
+_NEWS_OBJECT = r"[^，,。！？!?；;\n]{0,24}?(?:新闻(?:联播)?|头条)(?:频道|节目)?"
+_NEWS_END = r"(?:吧|一下|了)?[。！!]?"
+_NEWS_PLAY = re.compile(
+    _NEWS_REQUEST_PREFIX + r"(?:播放|播报|收听|听听|听|放|播|打开|来一?段)(?!说|过|了|员|记录)"
+    + _NEWS_OBJECT + _NEWS_END)
+_NEWS_STOP_VERB = r"(?:停止(?:播放|收听|播报)?|暂停(?:播放|收听|播报)?|关闭|关掉|停掉|关|停)"
+_NEWS_STOP = re.compile(
+    _NEWS_REQUEST_PREFIX + r"(?:" + _NEWS_STOP_VERB + r"(?!于|注)" + _NEWS_OBJECT
+    + r"|(?:把)?" + _NEWS_OBJECT + _NEWS_STOP_VERB + r")" + _NEWS_END)
+
+
 def classify(text: str) -> dict | None:
     """旧接口：返回 {name, slots, confidence}。向后兼容。
 
@@ -1170,17 +1182,17 @@ def _classify_structured(text: str) -> dict | None:
 
     # ── 新闻（消歧：播/听→媒体播放；看/摘要/头条→信息摘要）──
     if "新闻" in t or "头条" in t:
-        if "播" in t or "放" in t or "听" in t:
-            return _s("media", "control", "play", "news", conf=0.88)
-        if "关" in t or "停" in t:
+        if _NEWS_STOP.fullmatch(t):
             return _s("media", "control", "stop", "news", conf=0.9)
+        if _NEWS_PLAY.fullmatch(t):
+            return _s("media", "control", "play", "news", conf=0.88)
         # "看/摘要/今天发生了什么/有什么新闻" → info.news（文本摘要，online_only）
         if any(word in t for word in (
                 "看", "查", "搜", "摘要", "发生", "有什么", "要闻",
                 "重要", "行业", "来源", "发布")):
             return _s("info", "query", "query", "news", conf=0.88)
-        # 默认仍走媒体播放（兼容"来段新闻"等模糊表达）
-        return _s("media", "control", "play", "news", conf=0.85)
+        # 新闻也可能是调研、解释或追问的对象。没有播放请求就交云端处理整句。
+        return None
 
     # ── 视频 ─────────────────────────────────────────────
     if "视频" in t or "电影" in t or "电视剧" in t or "脱口秀" in t:
