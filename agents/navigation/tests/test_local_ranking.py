@@ -205,6 +205,36 @@ def _shop(name, category, km):
     return POI(id=name, name=name, category=category, lat=22.5410 + km / 111, lng=113.9412, distance_km=km, city="深圳市")
 
 
+@pytest.mark.parametrize("query", ["山姆会员店", "山姆会员商店"])
+def test_membership_store_uses_the_local_retail_branch(query):
+    office = _shop("源同达-南山山姆", "商务住宅;商务住宅相关", 1.04)
+    market = _shop("山姆会员商店(前海店)", "购物服务;超级市场;超市", 3.48)
+    beijing = POI(id="bj", name="山姆会员商店(北京石景山店)", category="购物服务;超级市场;超市",
+                  lat=39.92, lng=116.20, city="北京市")
+    poi = _KeyedPoi(near={query: [office, market]}, wide={query: [beijing]})
+    agent = _guessing_agent(poi, [])
+    _, found = asyncio.run(agent._find_destination(query, dict(META), near=HERE))
+    assert found[0] == market
+    assert asyncio.run(agent._far_namesake(query, market, HERE, dict(META))) is None
+    assert poi.calls == [(query, True, "")]
+
+
+def test_membership_store_does_not_silently_choose_another_city_or_an_office():
+    query = "山姆会员店"
+    office = _shop("源同达-南山山姆", "商务住宅;商务住宅相关", 1.04)
+    far = POI(id="bj", name="山姆会员商店(北京大兴店)", category="购物服务;超级市场;超市",
+              lat=39.75, lng=116.34, city="北京市")
+    for nearby in ([office], []):
+        poi = _KeyedPoi(near={query: nearby}, wide={"山姆会员商店": [far], query: [far]})
+        agent = _guessing_agent(poi, ["山姆会员商店"])
+        _, found = asyncio.run(agent._find_destination(query, dict(META), near=HERE))
+        assert found == []
+    explicit = "北京山姆会员商店"
+    poi = _KeyedPoi(near={explicit: [office]}, wide={explicit: [far]})
+    _, found = asyncio.run(_guessing_agent(poi, [])._find_destination(explicit, dict(META), near=HERE))
+    assert found == [far]
+
+
 def test_a_category_name_scans_the_near_results_for_its_kind():
     """真栈近处候选（2026-10-04）：深圳市儿童医院排第 8，前面是诊所、儿童诊所、妇幼保健院、它自己的科室。"""
     near = [_CLINIC, _shop("深圳小米熊儿童诊所", "医疗保健服务;医疗保健服务场所;医疗保健服务场所", 3.7),

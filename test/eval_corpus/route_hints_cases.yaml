@@ -1035,6 +1035,30 @@
   source: "车外温度不是场景触发键"
   tags: [scene, trigger, guardrail]
 
+- text: 去7-11便利店要开多久
+  initial_intents: [navigation.search_poi, navigation.estimate]
+  expect_final_intents: [navigation.estimate]
+  source: NV10 把搜索出的 POI ID 当成地点名，estimate 本身可以解析原话里的目的地
+  tags: [navigation, estimate, replace]
+
+- text: 去医院要开多久
+  initial_intents: [chitchat.talk]
+  expect_final_intents: [navigation.estimate]
+  source: NV12 问车程被答成医院候诊时长
+  tags: [navigation, estimate, replace]
+
+- text: 去医院排队要多久
+  initial_intents: [chitchat.talk]
+  expect_final_intents: [chitchat.talk]
+  source: 没问驾车时长，保留原计划
+  tags: [navigation, estimate, guardrail]
+
+- text: 去接人然后再去医院要开多久
+  initial_intents: [navigation.navigate_to, navigation.estimate]
+  expect_final_intents: [navigation.navigate_to, navigation.estimate]
+  source: 多段行程保留各自步骤
+  tags: [navigation, estimate, guardrail]
+
 # ── 「第 N 家附近有 X 吗」→ nearby.search（2026-10-16，核心旅程 NB09）──────────────────────────────
 - text: 第一家附近有停车场吗
   initial_intents: [chitchat.talk]
@@ -1046,6 +1070,12 @@
   initial_intents: [nearby.detail]
   expect_final_intents: [nearby.search]
   source: "70b179b7 一遍规划成第一家的详情（poi_id 还是序号）"
+  tags: [nearby, candidate, replace]
+
+- text: 第一家附近有停车场吗
+  initial_intents: [nearby.detail, nearby.search]
+  expect_final_intents: [nearby.search]
+  source: NB09 的详情步骤重复读取了已显示的候选
   tags: [nearby, candidate, replace]
 
 - text: 第一家附近有停车场吗

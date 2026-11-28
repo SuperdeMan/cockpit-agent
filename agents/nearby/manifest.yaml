@@ -228,6 +228,7 @@ route_hints:
     intent: nearby.search
     policy: replace
     priority: 60
+    complexity: simple  # 已有候选就是中心，本句只要求在它附近再搜。
     guard: '导航|带我|怎么走|多远|多久|几点|营业|评分|人均|电话|地址'
     slots: {location: "$1", keyword: "$2"}
   # 2026-10-16（200×5 后续批 §18.12）：「海岸城附近有停车场吗」——没有支付权限的主体（乘客 / 访客、写车道的合成用户）问附近停车场，

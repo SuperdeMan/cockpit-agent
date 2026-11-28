@@ -121,6 +121,25 @@ def test_a_named_dish_that_merely_contains_a_trigger_word_is_still_a_user_value(
     assert plan.skill_effects == []
 
 
+@pytest.mark.parametrize("via", [False, True])
+def test_skill_repair_preserves_an_existing_dependency_in_the_other_direction(via):
+    detail = Step(id="detail", agent_id="nearby", intent="nearby.detail", slots={"name": "黄色咖啡店"})
+    search = Step(id="search", agent_id="nearby", intent="nearby.search",
+                  slot_refs={"location": "detail.data.location"}, depends_on=["detail"])
+    steps = [detail, search]
+    if via:
+        steps.insert(1, Step(id="via", agent_id="navigation", intent="navigation.resolve_place",
+                             depends_on=["detail"]))
+        search.depends_on = ["via"]
+        search.slot_refs = {"location": "via.data.location"}
+    plan = Plan(steps=steps)
+    effects = planning._skills.apply_plan_repairs(
+        plan, "第一家附近有停车场吗", ["full:nearby-detail-flow@lex:42"])
+    assert effects == []
+    assert detail.depends_on == [] and detail.slot_refs == {}
+    assert PlanBuilder._is_acyclic(plan.steps)
+
+
 def test_nearby_detail_repair_connects_the_selected_search_result():
     """The new guide declaration must reach the generic repair consumer."""
     plan = Plan(steps=[

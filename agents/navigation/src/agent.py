@@ -1005,6 +1005,9 @@ class NavigationAgent(BaseAgent):
     #: 每加一项要有真栈红例：「广场」——深圳搜「人民广场」回的是人民医院 / 检察院（本地目的地排序 §17，2026-10-10）。
     _PLACE_TYPE_SUFFIXES = ("广场",)
 
+    # 仓储会员店的口语和地图写法。检索时用品牌和商超业态一起核对。
+    _MEMBERSHIP_MARKETS = ("会员店", "会员商店")
+
     # 设施类目关键词：这类搜索按本步关键词如实搜附近，不走整句地标解析、不自动导航
     _CATEGORY_MARKERS = (
         "充电", "快充", "慢充", "超充",
@@ -2708,7 +2711,7 @@ class NavigationAgent(BaseAgent):
         """
         q = self._place_key(description)
         if (near is None or top is None or not q or not (top.lat and top.lng)
-                or self._is_category_search(description)
+                or self._is_category_search(description) or description.endswith(self._MEMBERSHIP_MARKETS)
                 or self._beyond_local_radius(top, near) is not None
                 or (q in (self._place_key(top.name), self._bare_name(top))
                     and self._rough_km(near.lat, near.lng, top.lat, top.lng) * 1000 <= _CITY_RADIUS_M)
@@ -2790,6 +2793,7 @@ class NavigationAgent(BaseAgent):
         # 主干（「华润万家」「协和」）+ 高德类目复核能接住近处那家；类目复核把眼镜店、诊所、停车场挡在「XX医院」外。
         # 期望族取自真栈近处候选的类目串：超市连锁里天虹记在「商场」，医院全族带「医院」（卫生院、诊所不带）。
         ("医院", ("医院",)),
+        *((suffix, ("超级市场", "超市")) for suffix in _MEMBERSHIP_MARKETS),
         ("超市", ("超级市场", "超市", "商场")),
         ("便利店", ("便利店",)),
         ("药店", ("药房", "医药")),
@@ -2844,6 +2848,10 @@ class NavigationAgent(BaseAgent):
         if cls._dest_matches(description, poi.name, poi.city):
             return True
         stem = description.strip()[:-len(suffix)]
+        if suffix in cls._MEMBERSHIP_MARKETS:
+            city = str(poi.city or "").removesuffix("市")
+            if city and stem.startswith(city):
+                stem = stem[len(city):].removeprefix("市")
         return len(stem) >= 2 and cls._dest_matches(stem, poi.name, poi.city)
 
     #: 等距圆柱近似的两点距离——实现在 `agents._sdk.location`（周边检索判「本地」用同一份）
@@ -3092,7 +3100,8 @@ class NavigationAgent(BaseAgent):
         scan = await (_direct(near, rank="weight", radius_m=_CITY_RADIUS_M) if named
                       else _direct(near, n=max(limit, _ANCHOR_SCAN)) if wide else _direct(near))
         results = scan[:limit]
-        if results:
+        membership_market = bool(strict and near is not None and anchor and anchor[0] in self._MEMBERSHIP_MARKETS)
+        if results or membership_market:
             # 只有类目词的短查询（「超市」「便利店」「医院」）要的是最近的那一家，按距离排的近处结果就是答案——
             # 名字里不一定带这个词（最近的便利店叫「7-ELEVEn」），拿名字去校验只会把人送到远处一个恰好叫「便利店」的点。
             if not strict or self._bare_category(description):
@@ -3101,7 +3110,7 @@ class NavigationAgent(BaseAgent):
             # 真栈证伪（「虹桥机场」→如家…停车场、「滴水湖」→雅悦酒店、「千岛湖」→
             # 上海的千岛湖鱼头馆，均名字包含放行、距离序顶掉本体，且本体根本不在
             # near 候选集里）。锚词失配视同校验失败，走同一条去偏置重搜救济。
-            top_named = self._dest_matches(description, results[0].name, results[0].city)
+            top_named = bool(results) and self._dest_matches(description, results[0].name, results[0].city)
             if top_named and (not anchor or self._category_ok(results[0], anchor[1])):
                 return description, results
             if anchor:
@@ -3127,6 +3136,9 @@ class NavigationAgent(BaseAgent):
                                                               else _direct(None)), anchor)
                     if hit and self._cross_city_ok(description, hit[0], near):
                         return description, hit
+            if membership_market:
+                # NV06：已查过品牌和业态，不能拿同名商务住宅或模型猜的外地分店兜底。
+                return "", []
             name, lm = await _via_landmark(guess=True)
             if lm and self._cross_city_ok(description, lm[0], near):
                 return name, lm
@@ -3185,7 +3197,8 @@ class NavigationAgent(BaseAgent):
     def _cross_city_ok(cls, description: str, poi, near) -> bool:
         """带类目词的查询（医院 / 银行 / 超市…）要的是这一类里近的那个：本地半径外的结果只有原话点了它所在城市才采信
         （「北京儿童医院」去北京，「儿童医院」不去）。不带类目词的具名地点（黄鹤楼）不受此限。"""
-        if not cls._is_category_search(description) or cls._beyond_local_radius(poi, near) is None:
+        if (not (cls._is_category_search(description) or description.endswith(cls._MEMBERSHIP_MARKETS))
+                or cls._beyond_local_radius(poi, near) is None):
             return True
         city = cls._place_key(getattr(poi, "city", "") or "").rstrip("市")
         return bool(city) and city in cls._place_key(description)

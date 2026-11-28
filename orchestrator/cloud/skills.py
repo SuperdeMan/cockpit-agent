@@ -30,6 +30,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 import yaml
@@ -721,6 +722,14 @@ def apply_plan_repairs(plan, text: str, skill_names: list[str] | None,
             valid_existing_ref = existing_ref.startswith(f"{producer.id}.data.")
             if real_value or valid_existing_ref or producer.id == consumer.id:
                 continue
+            if producer.id not in consumer.depends_on:
+                # A skill can fill a missing reference only if the producer can run first.
+                graph = TopologicalSorter({s.id: s.depends_on for s in steps})
+                graph.add(consumer.id, producer.id)
+                try:
+                    graph.prepare()
+                except CycleError:
+                    continue
             (getattr(consumer, "slots", None) or {}).pop(repair.slot, None)
             consumer.slot_refs[repair.slot] = f"{producer.id}.{repair.source_path}"
             if producer.id not in consumer.depends_on:
