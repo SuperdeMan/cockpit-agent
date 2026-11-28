@@ -1,7 +1,7 @@
 # QA 轮当前交接：已闭合范围、生产证据与剩余活项
 
 > 状态：**开发批与安全主链已闭合，QA 验收仍非全绿**
-> 更新时间：2026-11-28（导航、赛事提醒与核心旅程运行器专项）
+> 更新时间：2026-11-29（导航、赛事提醒、核心旅程运行器与音频抽样）
 > 受众：接手 QA、Planner、Info、语音/TTS 或发布验证的人
 > 历史流水：[`docs/agents-history.md`](../agents-history.md)（只追加，不在本页复述逐批过程）
 
@@ -278,6 +278,8 @@ release 连续。Artifact：`.artifacts/dev-stack-verifications/qa-news-repeat3-
   `7c05d04a…e0762`，全量日志SHA=`ab40f81e…d91df`，verify SHA=`7a521902…ad44`。
 
 ## 5. 当前活项
+
+2026-11-29 在 `f2489358` 上用长会话探针的音频检查函数，抽取本版实际 NV06、MSE01、A3-2 的签名测试回复。MiniMax `speech-2.8-turbo` 三段均返回可播放 PCM 并正常 done。分别为 56、308、191 字。最长一段另做三次打断，取消后到达 2–3 帧，在途尾帧均为 16 ms，连接均在 31 ms 关闭，符合现行在途窗口判据。输入 trace、文本 SHA-256 和 PCM 指标在 `.artifacts/dev-stack-verifications/f2489358-fresh-business-tts-20261129.json`。本次覆盖当前版本的业务音频通道，完整长会话各 persona 和混合意图真人盲听仍按原范围签收。
 
 11 月正式复跑的六条未全过旅程和两条未测旅程，逐条接续看[冻结记录 §13.12](../design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。其中 NB11 现在核对所选门店的动作坐标，N07 按第一场的真实开球时间判断是否有条件验证赛前提醒。原始全量读数保留在 §2。Android 设备、真人声学与 AR10 的未签收项仍由[设备总表](../design/2026-09-14-android-remaining-todos.md)维护。
 

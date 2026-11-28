@@ -300,3 +300,7 @@ CA2-04 已实现完整正文/结果引用、共享 revision 选择器与原生�
 ## 2026-11-28 长对话压测入口
 
 E-03 的代码提交为 `90f89bd3`，类型检查、ESLint 和 Android dev 变体的 Hermes bundle 导出均通过。本地导出目录为 `.artifacts/mobile-benchmark/90f89bd3-android/`。完整 Jest 在 Windows 新安装依赖时暴露了相机补丁检查对换行的依赖，`4bbbd1a5` 统一读取时的换行并加入移除 `image.close()` 的反向用例。该 SHA 的 127 个套件、1,539 项全部通过。本次 ADB 可见设备为零，P1 的帧时间、PSS 与 E-01 的 JS 线程开销仍待真机采集。
+
+2026-11-29 已按授权用标准脚本 `-Release -Variant dev -CompileJobs 3` 生成可安装包。镜像预检与授权一致，构建期间核对了主工作树与镜像之间 8 个源码及依赖文件的哈希。Gradle 用时 52 分 16 秒。交付文件为 `D:\Android\builds\apk\xiaozhou-companion-dev-release-f24893586-20261129-0036.apk`，212,662,363 字节，SHA-256 为 `3d3b5c93fbee2fd78b7e6b4a310142312b25d864f7205b7c0336adb2121b6fee`。
+
+独立验包读到 `com.xiaozhou.companion`、dev 变体、构建标识 `f24893586` 与内嵌时间 2026-11-28 23:43。APK v2 验签通过，Android 清单未启用 debuggable。内嵌 Hermes bundle 含长对话路由和分片按钮，ARM64 KWS 与 ONNX Runtime 库齐全。构建输出与交付文件哈希相同。验包证据在 `.artifacts/mobile-benchmark/apk-f24893586-verified.json`。验包结束时 ADB 可见设备为零，未装机。

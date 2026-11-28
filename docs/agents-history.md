@@ -11629,3 +11629,8 @@ Maestro 第二次 eraseText 遇设备服务超时/宿主 heartbeat 文件锁，�
 - `5a30fdb2` 与 `ac62b498` 先后发布。修复本地会员商店选取、车程落域、周边搜索依赖成环、按所选门店坐标导航与畸形计划 ID。定点复测补上了过程事件、条件未测和赛事提醒的结构化回读。[冻结记录 §13.12](design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)
 - Android `90f89bd3` 新增长对话开发入口，`4bbbd1a5` 修正 Windows 换行对原生补丁测试的影响。代码、打包与设备取证边界见 [Android 总表](design/2026-09-14-android-remaining-todos.md#2026-11-28-长对话压测入口)。
 - A3-2 首次实测揭出「调研第 2 条新闻」误触发模拟媒体播放，按只读护栏叫停。`f2489358` 上线后独立 status、verify 及五组定点复测完成。发布和本地全量见 [QA 交接 §2](reviews/2026-08-30-qa-closeout-handoff.md#2-当前发布与证据边界)，业务证据见[冻结记录 §13.12](design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。
+
+## 2026-11-29 业务回复音频抽样与 Android dev APK
+
+- `f2489358` 的三条真实业务回复通过 MiniMax TTS 合成，三次流式打断均通过在途窗口判据。数据与真人验收边界见 [QA 交接 §5](reviews/2026-08-30-qa-closeout-handoff.md#5-当前活项)。
+- 同一源码的 dev release APK 经标准构建并通过独立验签与包内身份核对，安装包路径和 SHA-256 见 [Android 总表](design/2026-09-14-android-remaining-todos.md#2026-11-28-长对话压测入口)。设备性能和听感待真机取证。
