@@ -1,5 +1,6 @@
 """Authorization inputs, not model metadata, decide what can enter a prompt."""
 import asyncio
+import gc
 import json
 import time
 from types import SimpleNamespace
@@ -181,19 +182,24 @@ def test_narrower_request_cancels_existing_rpc_but_not_another_owner():
     async def run():
         active = ActiveViews()
         ready = asyncio.Event()
+
         async def inflight():
-            active.bind(ctx("profile.read", "location.read"))
+            request_context = ctx("profile.read", "location.read")
+            active.bind(request_context)
             ready.set()
             await asyncio.Future()
+
         task = asyncio.create_task(inflight())
-        await ready.wait()
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        # The active registry is weak. The suspended request owns its view through GC.
+        gc.collect()
         other = ctx("location.read")
         other.user_id = "other"
         active.bind(other)
         assert not task.cancelling()
         replacement = active.bind(ctx("location.read"))
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(asyncio.shield(task), timeout=5)
         replacement.check()
     asyncio.run(run())
 
