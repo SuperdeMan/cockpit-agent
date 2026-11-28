@@ -2893,21 +2893,32 @@ async def _one_turn(ws, session: str, text: str, *, operation_id: str = "",
     await ws.send(json.dumps(frame))
     sent_at = time.monotonic()
     merged: dict | None = None
+    process_events = []
     timeout = TIMEOUT
+    progress_deadline = sent_at + TIMEOUT
     deadline = 0.0
     streamed: list[str] = []          # 评审二轮 R4：这一轮流出过的 speech 增量（用户 / TTS 先听到的那份）
     while True:
         try:
-            raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
+            remaining = (deadline or progress_deadline) - time.monotonic()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            raw = await asyncio.wait_for(ws.recv(), timeout=min(timeout, remaining))
         except asyncio.TimeoutError:
             if merged is not None:
                 if trace_id:
                     merged["trace_id"] = trace_id
                 merged["streamed"] = "".join(streamed)
+                merged["process_events"] = process_events
                 return merged
             raise
         msg = json.loads(raw)
         kind = msg.get("type")
+        if (merged is None and kind in ("speech_delta", "process", "action")
+                and msg.get("request_id") in (None, frame["request_id"])):
+            progress_deadline = time.monotonic() + TIMEOUT
+        if kind == "process" and msg.get("request_id") == frame["request_id"]:
+            process_events.append({k: msg[k] for k in ("phase", "status", "step_id") if k in msg})
         if kind == "speech_delta":
             streamed.append(str(msg.get("delta") or ""))
         if kind == "final":
@@ -2931,6 +2942,7 @@ async def _one_turn(ws, session: str, text: str, *, operation_id: str = "",
             if trace_id:
                 out["trace_id"] = trace_id
             out["streamed"] = "".join(streamed)
+            out["process_events"] = process_events
             return out
         elif merged is not None:
             # final 之后又来了事件（mixed 的云段占位 / 云侧流式）⇒ **这一轮还没说完**，

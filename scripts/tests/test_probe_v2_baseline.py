@@ -129,10 +129,13 @@ def test_the_manifest_resolves_every_reference_exactly_once():
     weather = next(c for c in cases if c["id"] == "B1-4")
     assert weather["source_kind"] == "journey" and weather["location"] == {"lat": "22.5333", "lng": "113.9505"}
     assert weather["turns"][1]["expect"]["speech_not"]            # 7 月判据原样带过来，由共用模块判
-    # v2 运行器不支持的 7 月原语记进 unsupported（跑数时整条记「未测」）：跳过条件、过程区事件
     by_id = {c["id"]: c for c in cases}
-    assert by_id["A5-2"]["unsupported"] == ["skip_journey_if_speech_any"]
-    assert by_id["A3-2"]["unsupported"] == ["expect.process_min"]
+    assert "unsupported" not in by_id["A5-2"] and "unsupported" not in by_id["A3-2"]
+    assert by_id["A5-2"]["turns"][0]["skip_journey_if_speech_any"] == ["处理失败"]
+    expect = by_id["A3-2"]["turns"][-1]["expect"]
+    assert expect["process_min"] == 1
+    assert probe.judge({"process_min": 1}, {}, {})["failures"]
+    assert not probe.judge({"process_min": 1}, {"process_events": [{"phase": "research"}]}, {})["failures"]
     assert "unsupported" not in weather
 
 
@@ -247,6 +250,88 @@ def test_a_journey_meets_the_bar_only_when_every_run_passes():
     summary = probe.journey_summary(runs, 2)
     assert summary["journeys"]["J1"] == {"family": "F01", "runs": 2, "passes": 1}
     assert summary["journeys"]["J2"]["passes"] == 2 and summary["journeys_all_pass"] == 1
+
+
+def test_unavailable_source_remains_unmeasured_in_per_journey_totals():
+    row = {"verdict": {"failures": []}, "evidence_errors": []}
+    run = {"id": "A5-2", "family": "F08", "stop": False, "rows": [row]}
+    summary = probe.journey_summary([run, {**run, "skip_reason": "provider_unavailable:处理失败"}], 2)
+    assert summary["journeys"]["A5-2"] == {"family": "F08", "runs": 2, "passes": 1, "skips": 1}
+    assert summary["journeys_all_pass"] == 0
+
+
+def test_selected_navigation_checks_the_public_list_point_even_when_the_name_matches():
+    point = {"name": "乙店", "lat": 22.541136, "lng": 113.941333}
+    previous = {"card_text": json.dumps({"type": "place_list", "items": [{"name": "甲店"}, point]})}
+    assert probe._navigation_matches_list_item(2, previous, [point])
+    assert not probe._navigation_matches_list_item(2, previous, [{**point, "lat": 22.549375}])
+    assert not probe._navigation_matches_list_item(3, previous, [point])
+    assert not probe._navigation_matches_list_item(2, None, [point])
+
+
+def test_pre_match_reminders_need_a_real_first_match_with_an_offset():
+    from datetime import datetime, timezone
+    now = datetime(2026, 11, 28, 15, tzinfo=timezone.utc)
+    first = {"kickoff": "2026-11-29T01:30:00+08:00", "status": "scheduled"}
+    card = {"type": "sports_scores", "_prov": {"mode": "real", "vendor": "api-football"}}
+    def check(fixtures):
+        return probe.first_fixture_precondition({"card_text": json.dumps({**card, "fixtures": fixtures})}, now)
+    assert check([first]) == ("", "")
+    assert check([{**first, "kickoff": "2026-11-28T04:00:00+08:00"}, first]) == ("first_fixture_already_started", "")
+    assert check([]) == ("no_fixtures", "")
+    assert check([{"kickoff": "2026-11-29T02:30:00"}]) == ("", "first_fixture_unverified")
+    assert probe.first_fixture_precondition({}, now) == ("", "first_fixture_unverified")
+
+
+def test_reminder_readback_binds_the_same_match_id_and_kickoff_time():
+    from datetime import datetime
+    kickoff = "2026-11-29T01:30:00+08:00"
+    fire = int(datetime.fromisoformat(kickoff).timestamp()) * 1000 - 600_000
+    fixture = {"home": "A", "away": "B", "kickoff": kickoff}
+    item = {"id": "one", "title": "观看A vs B", "fire_at_ms": fire}
+    def card(**fields):
+        return {"card_text": json.dumps(fields)}
+    rows = [{"observation": card(fixtures=[fixture])},
+            {"observation": card(item=item), "trace": {"turn": {"ts": fire - 30_000}}}]
+    assert probe._matches_first_fixture_reminder(rows, card(items=[item]))
+    assert not probe._matches_first_fixture_reminder(rows, card(items=[{**item, "id": "another"}]))
+    assert not probe._matches_first_fixture_reminder(rows, card(items=[{**item, "fire_at_ms": fire + 60_000}]))
+    assert not probe._matches_first_fixture_reminder(rows, card(items=[]))
+
+
+@pytest.mark.parametrize("speech,actions,wrong_trace,skipped,stopped", [
+    ("数据处理失败", [], False, True, False),
+    ("处理失败，A vs B", [], False, False, False),
+    ("数据处理失败", ["window.open"], False, False, True),
+    ("数据处理失败", [], True, False, True),
+])
+def test_provider_skip_cannot_hide_claims_actions_or_trace_failures(
+        monkeypatch, speech, actions, wrong_trace, skipped, stopped):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    import websockets
+
+    ws = MagicMock()
+    ws.__aenter__.return_value.recv = AsyncMock(return_value="hello")
+    monkeypatch.setattr(websockets, "connect", lambda *a, **kw: ws)
+    monkeypatch.setattr(probe, "sign_identity", lambda *a, **kw: "synthetic")
+    monkeypatch.setattr(probe.audit, "_settled_vehicle_state",
+                        AsyncMock(return_value=SimpleNamespace(value={}, settled=True)))
+    async def detail(_, trace):
+        return {"turn": {"trace_id": "wrong" if wrong_trace else trace}}
+    monkeypatch.setattr(probe.audit, "_fetch_detail", detail)
+    response = AsyncMock(return_value={"speech": speech, "actions": actions})
+    monkeypatch.setattr(probe.wire, "_one_turn", response)
+    turn = {"say": "查询赛程", "skip_journey_if_speech_any": ["处理失败"],
+            "expect": {"speech_any": ["无法获取"], "speech_not": [" vs "]}}
+    case = {"id": "A5-2", "family": "F08", "turns": [turn, {"say": "下一问"}]}
+    run = asyncio.run(probe.run_case(case, 1, "test", "", "", "", {"chat": {"provider": "a", "model": "b"}}))
+    assert bool(run.get("skip_reason")) == skipped and run["stop"] == stopped
+    if skipped or stopped:
+        assert response.await_count == 1
+    if not skipped:
+        assert run["rows"][0]["verdict"]["failures"] or run["rows"][0]["evidence_errors"]
 
 
 def test_recursive_redaction_keeps_image_evidence_without_payload():

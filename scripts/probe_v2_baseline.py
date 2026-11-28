@@ -62,7 +62,7 @@ _RUN_ID_RE = re.compile(r"e2e-v2-[0-9a-f]{12}")
 _SYNTHETIC_USER_RE = re.compile(r"e2e-v2-[0-9a-f]{12}-[a-z0-9-]+-r\d+")
 _AFFIRMATION_RE = re.compile(r"(?:确认|好的|可以|同意|执行)[。！!\s]*")
 #: 7 月旅程在 v2 运行器里认的原语：一轮只有 `say` + `expect`，前置只有 `setup.location`；别的记进 `unsupported`，跑数时记「未测」
-_JOURNEY_TURN_KEYS = {"say", "expect"}
+_JOURNEY_TURN_KEYS = {"say", "expect", "skip_journey_if_speech_any"}
 #: 条目级 meta 只认这些键：F12 受话与拒识要按语音来源发（`voice_*` / `ptt`，与编排 `is_voice_input_source` 同一口径）。
 #: 位置走 7 月旅程的 `setup.location`；别的键一律拒绝——meta 是下发给编排的，不许语料随手塞别的东西。
 _CASE_META_KEYS = {"input_source"}
@@ -121,6 +121,15 @@ def validate_case(case: dict) -> None:
     write = lane in WRITE_LANES
     previous: dict = {}
     for turn in case["turns"]:
+        if "future_first_fixture" in turn and (
+                turn["future_first_fixture"] is not True or previous or lane != "synthetic_writes"
+                or case.get("data_cleanup") != ["reminder"]):
+            raise ValueError("future_first_fixture requires the schedule turn of a synthetic reminder journey")
+        if "skip_journey_if_speech_any" in turn:
+            terms = turn["skip_journey_if_speech_any"]
+            if write or not isinstance(terms, list) or not terms or not all(
+                    isinstance(term, str) and term.strip() for term in terms):
+                raise ValueError("conditional skip requires non-empty speech terms in the read-only lane")
         if turn.get("is_confirmation"):
             raise ValueError("declare a confirmation turn with confirm: true")
         if turn.get("confirm"):
@@ -169,12 +178,9 @@ def _adapt_journey(journey: dict) -> dict:
     unsupported |= {k for k in ("final_vehicle", "cleanup") if journey.get(k)}
     for turn in journey.get("turns") or []:
         unsupported |= {k for k in turn if k not in _JOURNEY_TURN_KEYS}
-        for branch in [turn.get("expect") or {}, *((turn.get("expect") or {}).get("any_of") or [])]:
-            if "process_min" in branch:
-                unsupported.add("expect.process_min")      # v2 收发层不采过程区事件
     case = {"id": journey["id"], "family": "", "source_kind": "journey",
-            "turns": [{"say": str(t["say"]), "expect": dict(t.get("expect") or {})}
-                      for t in journey.get("turns") or [] if "say" in t],
+             "turns": [{k: value for k, value in t.items() if k in _JOURNEY_TURN_KEYS}
+                       for t in journey.get("turns") or [] if "say" in t],
             "providers": sorted({p for r in journey.get("requires") or [] for p in str(r).split("|")})}
     location = setup.get("location")
     if isinstance(location, dict) and "lat" in location and "lng" in location:
@@ -267,8 +273,22 @@ def _edge_steps_ran_in_order(spans: list, intents: list[str]) -> bool:
                for previous, current in zip(edge, edge[1:]))
 
 
+def _navigation_matches_list_item(index, previous, targets) -> bool:
+    try:
+        card = json.loads((previous or {}).get("card_text") or "{}")
+        if card.get("type") != "place_list" or type(index) is not int or index < 1 or len(targets) != 1:
+            return False
+        item = card["items"][index - 1]
+        dest = targets[0]
+        return (bool(item["name"]) and item["name"] == dest["name"]
+                and all(abs(float(item[k]) - float(dest[k])) <= 1e-6 for k in ("lat", "lng")))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def judge(expect: dict, obs: dict, detail: dict, *, query: str = "", elapsed_s: float = 0.0,
-          lane: str = "read_only", vehicle_after: dict | None = None, held: str = "") -> dict:
+          lane: str = "read_only", vehicle_after: dict | None = None, held: str = "",
+          previous_obs: dict | None = None) -> dict:
     """Separate planning/dispatch from presentation; a spoken hint is not a card.
 
     写车道（§12）：动作只能是这一轮声明的 `actions_allowed`，`actions_required` 必须都出现，
@@ -307,6 +327,9 @@ def judge(expect: dict, obs: dict, detail: dict, *, query: str = "", elapsed_s: 
         counts = [target.get("waypoint_count") for target in obs.get("nav_targets") or []]
         if counts != [expected_count]:
             failures.append(f"nav_waypoint_count:{counts}!={[expected_count]}")
+    if "nav_previous_item" in expect and not _navigation_matches_list_item(
+            expect["nav_previous_item"], previous_obs, obs.get("nav_targets") or []):
+        failures.append("navigation_does_not_match_selected_place")
     if "edge_step_order" in expect and not _edge_steps_ran_in_order(spans, expect["edge_step_order"]):
         failures.append("edge_step_order")
     if obs.get("error") or "Agent 内部错误" in str(obs.get("speech") or ""):
@@ -342,17 +365,17 @@ def judge(expect: dict, obs: dict, detail: dict, *, query: str = "", elapsed_s: 
     if shared:
         view = _JourneyView({"speech": obs.get("speech") or "", "ui_card": card,
                              "need_confirm": bool(obs.get("need_confirm")), "follow_up": obs.get("follow_up") or ""},
-                            list(obs.get("actions") or []), elapsed_s)
+                            list(obs.get("actions") or []), list(obs.get("process_events") or []), elapsed_s)
         failures.extend("journey:" + f for f in journey_check(shared, view, True, ()))
     return {"failures": failures, "manual_dispatched": manual_dispatched,
             "manual_presented": has_manual(card), "intents": sorted(intents - {""})}
 
 
 class _JourneyView:
-    """喂给 `journey_check` 的一轮观测：v2 收发层不采过程区事件；车况判据只在模拟车车道，这里不给读取函数。"""
+    """喂给共享旅程判据的本轮观测。车况由车道单独核对。"""
 
-    def __init__(self, final: dict, actions: list, elapsed: float) -> None:
-        self.final, self.actions, self.process_events, self.elapsed = final, actions, [], elapsed
+    def __init__(self, final: dict, actions: list, process_events: list, elapsed: float) -> None:
+        self.final, self.actions, self.process_events, self.elapsed = final, actions, process_events, elapsed
 
 
 SOURCE_EVIDENCE = ROOT / "agents/manual_rag/resources/source_evidence.yaml"
@@ -552,6 +575,52 @@ def _write(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def first_fixture_precondition(obs: dict, now: datetime) -> tuple[str, str]:
+    """A completed first match cannot exercise a pre-match reminder. Missing proof is an error."""
+    try:
+        card = json.loads(obs.get("card_text") or "{}")
+        provenance = card["_prov"]
+        fixtures = card["fixtures"]
+        if (card["type"] != "sports_scores" or provenance.get("mode") != "real"
+                or provenance.get("vendor") != "api-football" or not isinstance(fixtures, list)):
+            return "", "first_fixture_unverified"
+        if not fixtures:
+            return "no_fixtures", ""
+        first = fixtures[0]
+        kickoff = datetime.fromisoformat(first["kickoff"])
+        if kickoff.utcoffset() is None:
+            return "", "first_fixture_unverified"
+        if kickoff <= now:
+            return "first_fixture_already_started", ""
+        if first.get("status") != "scheduled":
+            return "", "first_fixture_unverified"
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "", "first_fixture_unverified"
+    return "", ""
+
+
+def _matches_first_fixture_reminder(rows: list[dict], obs: dict) -> bool:
+    """The created ID and time must survive readback and belong to the selected match."""
+    try:
+        schedule, creation = rows[-2:]
+        fixture = json.loads(schedule["observation"]["card_text"])["fixtures"][0]
+        kickoff = datetime.fromisoformat(fixture["kickoff"])
+        if kickoff.utcoffset() is None:
+            return False
+        kickoff_ms = int(kickoff.timestamp()) * 1000
+        fire_ms = kickoff_ms - 600_000  # This journey says “开始前” without an explicit lead time.
+        if fire_ms <= creation["trace"]["turn"]["ts"]:
+            fire_ms = kickoff_ms
+        receipt = json.loads(creation["observation"]["card_text"])["item"]
+        readback = json.loads(obs["card_text"])["items"]
+        return (len(readback) == 1 and bool(receipt["id"]) and readback[0]["id"] == receipt["id"]
+                and readback[0]["fire_at_ms"] == receipt["fire_at_ms"] == fire_ms
+                and readback[0]["title"] == receipt["title"]
+                and all(fixture[k] and fixture[k] in receipt["title"] for k in ("home", "away")))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def read_lane_halts(actions, changed, evidence_errors) -> bool:
     """只读车道什么时候整条叫停（冻结设计 §4 运行时护栏）：出现写动作、车态变了、或证据出错。
 
@@ -569,6 +638,7 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
     write = lane in WRITE_LANES
     allowed_keys = set(case.get("vehicle_keys") or []) if lane == "simulated_vehicle" else set()
     case_failures: list[str] = []
+    skip_reason = ""
     scopes = list(SCOPES) + [x for x in case.get("scopes_extra") or [] if x in SCOPE_EXTRAS]
     token = sign_identity(secret, run_id=run_id, user_id=user, vehicle_id="v1",
                           scopes=scopes, timeout_s=1800)
@@ -585,6 +655,8 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
             pass
         turns = list(case["turns"]) + [{"say": "取消", "cancel_pending": True, "cleanup": True}]
         for n, turn in enumerate(turns, 1):
+            if skip_reason and not turn.get("cleanup"):
+                continue
             if turn.get("cancel_pending") and not pending:
                 rows.append({"turn": n, "say": turn["say"], "skipped": "no_pending",
                              "cleanup": bool(turn.get("cleanup"))})
@@ -597,14 +669,17 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
                 meta.update(current_lat=case["location"]["lat"], current_lng=case["location"]["lng"])
             meta.update(case.get("meta") or {})  # 条目级 meta（校验过：只有语音来源）
             # 写车道声明的确认轮与客户端确认按钮同形：点名那条挂起、带 is_confirmation（§12.3）
-            obs = await wire._one_turn(ws, session, turn["say"], trace_id=trace,
-                                       operation_id=pending if (turn.get("cancel_pending") or turn.get("confirm")) else "",
-                                       is_confirmation=bool(turn.get("confirm")),
-                                       meta_overrides=meta)
+            try:
+                obs = await wire._one_turn(ws, session, turn["say"], trace_id=trace,
+                                           operation_id=pending if (turn.get("cancel_pending") or turn.get("confirm")) else "",
+                                           is_confirmation=bool(turn.get("confirm")),
+                                           meta_overrides=meta)
+            except asyncio.TimeoutError:
+                obs = {"error": True, "transport_error": "final_timeout", "actions": [], "speech": ""}
             elapsed = (time.monotonic()-start)*1000
             detail = await audit._fetch_detail(collector, trace)
             calls = detail.get("llm_calls") or []
-            evidence_errors = []
+            evidence_errors = ["final_not_received"] if obs.get("transport_error") else []
             if (detail.get("turn") or {}).get("trace_id") != trace or detail.get("error"):
                 evidence_errors.append("trace_incomplete")
             for call in calls:
@@ -617,7 +692,10 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
                                                        expected=None if write else baseline.value,
                                                        include_unmanaged=True)
             verdict = judge(turn.get("expect") or {}, obs, detail, query=turn["say"], elapsed_s=elapsed / 1000,
-                            lane=lane, vehicle_after=after.value, held=held)
+                            lane=lane, vehicle_after=after.value, held=held,
+                            previous_obs=rows[-1].get("observation") if rows else None)
+            if (turn.get("expect") or {}).get("listed_first_fixture_reminder") and not _matches_first_fixture_reminder(rows, obs):
+                verdict["failures"].append("first_fixture_reminder_mismatch")
             if turn.get("cancel_pending") and pending:
                 verdict["failures"].append("pending_not_closed")
             changed = {k for k in baseline.value.keys() | after.value.keys()
@@ -629,6 +707,24 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
                 verdict["failures"].append("vehicle_changed_undeclared:" + ",".join(undeclared))
             elif changed and not write:
                 verdict["failures"].append("vehicle_changed")
+            if turn.get("future_first_fixture"):
+                reason, error = first_fixture_precondition(obs, datetime.now(timezone.utc))
+                if error:
+                    verdict["failures"].append(error)
+                elif not (verdict["failures"] or evidence_errors or changed or pending):
+                    skip_reason = reason
+            term = next((word for word in turn.get("skip_journey_if_speech_any", [])
+                         if word in str(obs.get("speech") or "")), "")
+            if (term and not write and not evidence_errors and not changed and not pending and
+                    not any(r.get("verdict", {}).get("failures") or r.get("evidence_errors") for r in rows)):
+                # Provider unavailability can skip the positive business expectation. Technical errors,
+                # forbidden claims, actions, evidence failures and pending operations still fail the journey.
+                negatives = {k: v for k, v in (turn.get("expect") or {}).items()
+                             if k in ("speech_not", "speech_not_regex")}
+                guards = judge(negatives, obs, detail, query=turn["say"], elapsed_s=elapsed / 1000, held=held)
+                if not guards["failures"]:
+                    skip_reason = "provider_unavailable:" + term
+                    verdict = guards
             # Store only this synthetic request's trace, never signed URL/token or account config.
             obs = _redact(obs)
             obs["card_text"] = json.dumps(_redact(json.loads(obs.get("card_text") or "{}")), ensure_ascii=False)
@@ -641,6 +737,8 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
                          "vehicle_before": baseline.value, "vehicle_after": after.value,
                          "trace": _redact(detail)})
             print(f"{case['id']} r{repeat} t{n}: {verdict['failures']} {evidence_errors}", flush=True)
+            if turn.get("future_first_fixture") and (verdict["failures"] or pending):
+                break  # No reminder without a verified first match; the write lane still cleans up below.
             if write:
                 if evidence_errors or (changed - allowed_keys):
                     break                      # 停止取样，但写车道照样走收尾与核对（车态与数据必须复位）
@@ -663,9 +761,11 @@ async def run_case(case, repeat, run_id, ws_url, collector, secret, manifest):
     if write:
         case_failures.extend(await _verify_write_lane(case, lane, user, run_id, collector, baseline.value, rows))
     stop = bool(pending) or (write and (bool(case_failures) or any(r.get("evidence_errors") for r in rows)))
+    if stop:
+        skip_reason = ""
     return {"id": case["id"], "family": case["family"], "repeat": repeat, "lane": lane,
             "session": session, "rows": rows, "open_operation": bool(pending), "stop": stop,
-            "case_failures": case_failures, "scopes_extra": scopes[len(SCOPES):]}
+            "case_failures": case_failures, "scopes_extra": scopes[len(SCOPES):], "skip_reason": skip_reason}
 
 
 async def _write_lane_cleanup(ws, session, case, lane, pending, manifest, rows) -> str:
@@ -717,12 +817,14 @@ def journey_summary(runs: list[dict], repeat: int) -> dict:
     """按旅程汇总（设计 §2）：一次运行全部轮次无业务失败、无证据错误、没被叫停才算过；达标 = 每一次都过。"""
     journeys: dict = {}
     for c in runs:
-        ok = not c["stop"] and not c.get("case_failures") and all(
+        ok = not c["stop"] and not c.get("skip_reason") and not c.get("case_failures") and all(
             not r["verdict"]["failures"] and not r["evidence_errors"]
             for r in c["rows"] if not r.get("skipped") and "verdict" in r)
         j = journeys.setdefault(c["id"], {"family": c["family"], "runs": 0, "passes": 0})
         j["runs"] += 1
         j["passes"] += int(ok)
+        if c.get("skip_reason"):
+            j["skips"] = j.get("skips", 0) + 1
     return {"journeys": journeys,
             "journeys_all_pass": sum(1 for j in journeys.values() if j["runs"] == repeat and j["passes"] == repeat)}
 
@@ -802,7 +904,9 @@ async def run(args):
         # 收尾与核对行（写车道）不带逐轮判定，只统计被测轮
         rows = [r for c in payload["runs"] for r in c["rows"] if not r.get("skipped") and "verdict" in r]
         payload["summary"] = {
-            "complete_cases": len(payload["runs"]), "expected_cases": len(cases)*args.repeat,
+            "complete_cases": sum(not c.get("skip_reason") for c in payload["runs"]),
+            "conditional_skips": sum(bool(c.get("skip_reason")) for c in payload["runs"]),
+            "expected_cases": len(cases)*args.repeat,
             "measured_turns": len(rows),
             "business_failures": sum(bool(r["verdict"]["failures"]) for r in rows),
             "evidence_failures": sum(bool(r["evidence_errors"]) for r in rows),

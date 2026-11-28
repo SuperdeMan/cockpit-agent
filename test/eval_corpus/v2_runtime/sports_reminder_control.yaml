@@ -1,0 +1,5 @@
+version: 1
+split: regression
+journeys:
+  - {id: N07, source: eval_corpus/v2_runtime/core/f10_f11_writes.yaml, family: F10, lane: synthetic_writes}
+  - {id: N07-future, source: eval_corpus/v2_runtime/core/f10_f11_writes.yaml, family: F10, lane: synthetic_writes}

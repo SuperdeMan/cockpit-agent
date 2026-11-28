@@ -117,6 +117,32 @@ def test_one_turn_returns_a_single_final_after_the_idle_window(monkeypatch):
     assert observed["is_question"] is False
 
 
+def test_process_evidence_belongs_to_the_request_and_drops_payload(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(probe.uuid, "uuid4", lambda: SimpleNamespace(hex="a" * 32))
+    monkeypatch.setattr(probe, "_TAIL_IDLE_S", 0.001)
+    socket = _Socket([
+        {"type": "process", "request_id": "prior", "phase": "old"},
+        {"type": "process", "phase": "uncorrelated"},
+        {"type": "process", "request_id": "probe-" + "a"*16, "phase": "research", "summary": "not retained"},
+        {"type": "final", "speech": "ok"},
+    ])
+    observed = asyncio.run(probe._one_turn(socket, "session", "调研"))
+    assert observed["process_events"] == [{"phase": "research"}]
+
+
+def test_vehicle_broadcasts_cannot_keep_a_cancelled_turn_alive(monkeypatch):
+    class BroadcastingSocket(_Socket):
+        async def recv(self):
+            await asyncio.sleep(.002)
+            return '{"type":"vehicle_state"}'
+    monkeypatch.setattr(probe, "TIMEOUT", .03)
+    async def run():
+        with pytest.raises(asyncio.TimeoutError):
+            await probe._one_turn(BroadcastingSocket([]), "session", "查地点")
+    asyncio.run(asyncio.wait_for(run(), timeout=1))
+
+
 def test_one_turn_can_pin_a_trace_id_for_collector_reconciliation(monkeypatch):
     monkeypatch.setattr(probe, "_TAIL_IDLE_S", 0.001)
     monkeypatch.setattr(probe, "_TAIL_BUDGET_S", 0.1)

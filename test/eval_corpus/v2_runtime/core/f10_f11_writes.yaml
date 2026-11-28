@@ -46,16 +46,25 @@ cases:
       - {say: "每个工作日早上八点提醒我吃早饭", expect: {speech_any: ["工作日"], speech_not: ["没听清"]}}
       - {say: "我有哪些提醒", expect: {speech_any: ["吃早饭"]}}
   # 来源 7 月 A2-2a：赛程 → 提醒跨域交接（REMINDABLE_ACTIVE），「第一场」按卡片顺序取，不该反问时间。
-  # ⚠ 依赖当天真实赛程：结构化赛程要说出联赛、只查当天，当天没有英超比赛、或第一场已经开赛，第二轮必红（不是缺陷）——
-  # 那天用 --skip-providers API_FOOTBALL_KEY 记「未测」。成功判据用「提醒你」：已开赛时那句「就不设提醒了」也含「提醒」。
+  # 先核对真实赛程卡的第一场和带时区的开球时间。已开场或空赛程记未测，缺少可信赛程判失败。
+  # 成功路径须创建提醒并在清单中读回。「就不设提醒了」也含「提醒」，所以创建轮要求「提醒你」。
   - id: N07
     family: reminder_handoff_from_sports
     providers: [API_FOOTBALL_KEY]
     data_cleanup: [reminder]
     turns:
-      - {say: "今天英超有什么比赛", expect: {any_of: [{cards_any: ["sports_scores"]}, {speech_any: ["比赛", "对阵"]}]}}
-      - {say: "第一场开始前提醒我观看", expect: {speech_any: ["提醒你"], speech_not: ["什么时候提醒", "几点提醒", "已经开始"]}}
-      - {say: "我有哪些提醒", expect: {speech_any: ["观看"]}}
+      - {say: "今天英超有什么比赛", future_first_fixture: true, expect: {cards_any: ["sports_scores"]}}
+      - &sports_reminder {say: "第一场开始前提醒我观看", expect: {speech_any: ["提醒你"], speech_not: ["什么时候提醒", "几点提醒", "已经开始"]}}
+      - &list_sports_reminders {say: "我有哪些提醒", expect: {speech_any: ["观看"], listed_first_fixture_reminder: true}}
+  # 补充正对照，独立清单选用，不改变冻结旅程总数。
+  - id: N07-future
+    family: reminder_handoff_from_sports
+    providers: [API_FOOTBALL_KEY]
+    data_cleanup: [reminder]
+    turns:
+      - {say: "明天英超有什么比赛", future_first_fixture: true, expect: {cards_any: ["sports_scores"]}}
+      - *sports_reminder
+      - *list_sports_reminders
   # 自清理：旅程自己把提醒清空（清空要二次确认，确认只在声明的这一轮）。
   - id: N08
     family: reminder_clear_all_confirmed

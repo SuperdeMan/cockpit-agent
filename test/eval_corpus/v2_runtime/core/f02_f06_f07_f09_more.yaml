@@ -189,7 +189,7 @@ cases:
     turns:
       - {say: "附近有什么好吃的火锅店", expect: {cards_any: [place_list], actions_allowed: []}}
       - {say: "就去第二家", expect: {actions_required: ["navigate"], actions_allowed: ["navigate"],
-                                     speech_not: ["哪一家", "没明白", "请再说", "想去哪"]}}
+                                     nav_previous_item: 2, speech_not: ["哪一家", "没明白", "请再说", "想去哪"]}}
     cleanup:
       - {say: "取消导航"}
 
