@@ -1,12 +1,11 @@
 # 测试与验证
 
-## v2 / Jev 验收接续（尚未实施）
+## v2 / Jev 验收接续
 
 [实施方案 §7](../docs/design/2026-09-26-cockpit-agent-v2-implementation-plan.md#7-验收矩阵)定义新增的契约/理解/任务/安全/体验五层验证，
 复用本文件既有门禁与探针。CA2-01/JV00 共用冻结基线，CA2-12 故障仿真、CA2-21 失败家族贯穿各批。
-建议的 200 旅程 × 5 次、Jev 中文校准/同池重排指标是未来目标，当前没有这些结果；
-拟新增的 eval_decisions/probe_decisions 未实现。真实副作用不做双臂在线执行，版本/Provider/设备/数据 split 独立登记。
-本轮文档只运行文档守卫与链接/迁移完整性检查，不以之代替后端全量或真栈验收。
+核心旅程的正式复跑、跑数器版本和逐条失败证据见[冻结记录](../docs/design/2026-10-09-v2-core-journey-freeze.md#1311-正式-2035-复跑2026-11-22-至-23)。
+Jev 的离线评测与影子实验见[接入记录](../docs/design/2026-10-04-jev-decide-integration.md)。版本、Provider、设备与数据 split 分别登记，在线对照只允许一臂产生真实副作用。
 
 ## 1. 端侧纯逻辑 smoke（无需 docker）
 ```bash

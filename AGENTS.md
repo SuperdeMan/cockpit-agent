@@ -139,7 +139,7 @@ v2 的可重复旅程以 [核心旅程冻结](docs/design/2026-10-09-v2-core-jou
 | 记忆与身份治理（CA2-15） | S1 / S2 / S3a 与记忆质量遗留已部署，S3b 暂不做（用户决定）：[CA2-15](docs/design/2026-10-02-v2-memory-identity-governance.md)；collector 调试面要运维令牌：[调试面访问](docs/design/2026-10-03-v2-collector-access.md) |
 | MCP 委托与外源隔离（CA2-17） | S1–S3 已部署，麦当劳点餐按用户批准重钉指纹后恢复：[MCP 桥委托](docs/design/2026-10-03-v2-mcp-bridge-delegation.md) |
 | 能源与健康闭环（CA2-19） | S1–S5 与「换第二个」续接、无路线换站已部署：[能源与健康闭环](docs/design/2026-10-04-v2-energy-health-journeys.md) |
-| 核心旅程冻结（CA2-21） | 正式 203×5 复跑已达冻结目标，EN07 已摘牌。现行证据、六条未全过和两条未测见 [冻结设计 §13.11](docs/design/2026-10-09-v2-core-journey-freeze.md)。逐批历史见 [200×5 后续批](docs/design/2026-10-13-v2-200x5-followups.md)。 |
+| 核心旅程冻结（CA2-21） | 正式 203×5 复跑已达冻结目标，EN07 已摘牌。原始读数见[冻结设计 §13.11](docs/design/2026-10-09-v2-core-journey-freeze.md#1311-正式-2035-复跑2026-11-22-至-23)，六条未全过与两条未测的后续处理见[定点复测 §13.12](docs/design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。历次修复见[200×5 后续批](docs/design/2026-10-13-v2-200x5-followups.md)。 |
 | 导航 / 手册 / 规划的 R0 残余 | 修复按条目登记在 QA 交接；目的地解析见 [本地目的地排序](docs/design/2026-10-04-local-destination-ranking.md) 与 [借名歧义](docs/design/2026-10-04-destination-borrowed-name.md)，规划重试见 [抢救计划](docs/design/2026-10-04-planner-salvage-retry-floor.md) |
 | Jev 判别层 | JV01 网关契约已部署、缺省关闭；受话 shadow 曾上线，2026-10-10 用户决定暂停云端外呼（`DECISION_ENABLED=false`，国内出口被地区拦截），重开要先有境外出口并经两步批准：[执行计划](docs/design/2026-10-04-jev-decide-integration.md) |
 | 客户端视觉 | HMI：[验证发布](docs/design/2026-10-09-hmi-visual-v2-validation-release.md)、[真实地图接入](docs/design/2026-10-10-hmi-map-sdk.md)；可观测台：[实施计划](docs/design/2026-10-09-dashboard-visual-v2-implementation-plan.md)；Android：[v3 执行记录](docs/design/2026-10-03-android-visual-v3-execution.md) |

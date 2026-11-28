@@ -118,6 +118,11 @@ dev launcher 都不在）。
 - 正式签名（M5）落地那天：高德控制台补新 SHA1、两台手机**卸载重装**（签名变了 `install -r`
   会拒、本地配置随之清空）、本 README 指纹更新。
 
+### 长对话离线压测
+
+dev 变体在设置页的「开发者 → 长对话压测」提供 50 条和 500 条两档。也可直接打开 `xiaozhou://chat-benchmark?count=50` 或 `xiaozhou://chat-benchmark?count=500`。
+两档使用对话页的 `ChatMessageList` 和 `MessageBubble`。点「播放分片」会在最后一条合成回答中逐段追加文字，数据只保存在页面内存。测量时记录 APK 身份、设备姿态、消息条数及是否播放分片。
+
 ## 连接后端
 
 App 连**云栈**（不需要本地 Docker）：引导页选「云栈」填 Tailnet FQDN
