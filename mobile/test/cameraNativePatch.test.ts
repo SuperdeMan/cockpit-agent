@@ -7,7 +7,7 @@ import path from 'node:path'
 
 const root = path.resolve(__dirname, '..')
 const nativeRoot = path.join(root, 'node_modules/expo-camera/android/src/main/java/expo/modules/camera')
-const read = (file: string) => fs.readFileSync(path.join(nativeRoot, file), 'utf8')
+const read = (file: string) => fs.readFileSync(path.join(nativeRoot, file), 'utf8').replace(/\r\n/g, '\n')
 const sources = {
   resolver: read('tasks/ResolveTakenPicture.kt'),
   view: read('ExpoCameraView.kt'),
@@ -84,6 +84,7 @@ test.each([
   ['EXIF in memory response', 'resolver', 'putString(BASE64_KEY, encoded)', 'putBundle(EXIF_KEY, metadata)'],
   ['legacy fallback after memory response', 'resolver', 'return@withContext', 'processImage()'],
   ['fastMode early resolve', 'view', 'options.fastMode && !options.memoryOnly', 'options.fastMode'],
+  ['missing image release', 'view', 'finally {\n            image.close()', 'finally {\n            Unit'],
   ['missing disposal invalidation', 'view', 'memoryCaptures.forEach { it.cancel() }', 'memoryCaptures.forEach { }'],
   ['unsettled cancelled promise', 'capture', 'promise.reject("ERR_CAMERA_CAPTURE_CANCELLED", "Memory-only capture was cancelled", null)', 'Unit'],
   ['premature physical-close fact', 'module', 'CameraState.Type.CLOSED -> activeCameras.remove(cameraInfo)', 'CameraState.Type.CLOSING -> activeCameras.remove(cameraInfo)'],
