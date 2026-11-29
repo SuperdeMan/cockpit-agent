@@ -26,6 +26,7 @@ from scripts.probe_ui_perf import PKG, adb_path
 ROOT = Path(__file__).resolve().parents[1]
 VPN = "com.tailscale.ipn"
 EMPTY_COMPOSER = {"", "输入文字，或按住说话…", "和小舟说点什么…"}
+QUESTION_PREFIX = "Please repeat this reference in your reply. "
 
 
 def require(ok: bool, message: str) -> None:
@@ -73,6 +74,23 @@ def queued(screen, question):
     has_question = any(content(n) == question for n in nodes(screen) if n.get("class") != "android.widget.EditText")
     queue_item = nodes(screen, "dock-queue") or any("条消息排队中" in content(n) for n in nodes(screen))
     return has_question and bool(queue_item) and bool(nodes(screen, "msg-pending"))
+
+
+def ready_to_send(screen, question):
+    inputs, buttons = nodes(screen, "composer-input"), nodes(screen, "composer-send")
+    return (len(inputs) == len(buttons) == 1 and inputs[0].get("text") == question
+            and buttons[0].get("content-desc") == "发送" and buttons[0].get("enabled") == "true")
+
+
+def question_for_run(previous, apk, release):
+    if previous is None:
+        return QUESTION_PREFIX + f"Q{secrets.token_hex(5).upper()}.", int(time.time() * 1000) - 2000
+    question = previous.get("question", "")
+    require(previous.get("status") == "failed" and not previous.get("send_tap_intent")
+            and previous.get("apk_sha256") == apk and previous.get("release_sha") == release
+            and bool(re.fullmatch(re.escape(QUESTION_PREFIX) + r"Q[0-9A-F]{10}\.", question)),
+            "只能接续同包、同 release 且还没有点发送的测试草稿")
+    return question, int(previous["started_ms"]) - 2000
 
 
 def bounds(node):
@@ -165,14 +183,20 @@ class Phone:
                                 capture_output=True, timeout=7)
         return result.returncode == 0
 
-    def restore_vpn(self):
+    def restore_vpn(self, host, port, event):
         activity = self.shell(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
                               f"-c android.intent.category.LAUNCHER {VPN}").splitlines()[-1]
         require(bool(re.fullmatch(r"com\.tailscale\.ipn/[.\w]+", activity)), "找不到原 VPN 的启动入口")
-        self.shell(f"am force-stop {VPN}")
         try:
             self.shell(f"am start -W -n {activity}")
-            time.sleep(2)
+            event("vpn_foreground_recovery", True)
+            try:
+                wait_for(lambda: self.edge_reachable(host, port), bool, 20, "原 VPN 会话仍未连回")
+            except TimeoutError:
+                event("vpn_restart_used", True)
+                self.shell(f"am force-stop {VPN}")
+                self.shell(f"am start -W -n {activity}")
+                wait_for(lambda: self.edge_reachable(host, port), bool, 60, "原 VPN 重启后仍未连回")
         finally:
             self.shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity")
 
@@ -189,6 +213,9 @@ def offline_window(phone, before, event, recover_link):
             event("wifi_temporarily_disabled", True)
         wait_for(phone.radios, lambda v: v["airplane"] == "1" and v["wifi"] is False, 15, "未确认无线网络关闭")
         yield
+    except (RuntimeError, OSError) as exc:
+        event("offline_failure", str(exc) if isinstance(exc, (RuntimeError, TimeoutError)) else type(exc).__name__)
+        raise
     finally:
         restored = phone.restore(before)
         event("restored_radios", restored)
@@ -216,9 +243,7 @@ def check_release(sha):
     require(not status["failures"], "云端版本或健康状态与预期不一致")
 
 
-def exercise(phone, initial, host, port, collector, allow_vpn_recovery, event):
-    question = f"Please repeat this reference in your reply. Q{secrets.token_hex(5).upper()}."
-    since = int(time.time() * 1000) - 2000
+def exercise(phone, initial, host, port, collector, question, since, allow_vpn_recovery, event):
     event("question", question)
     reference = question.split()[-1].rstrip(".")
     event("reference", reference)
@@ -229,9 +254,8 @@ def exercise(phone, initial, host, port, collector, allow_vpn_recovery, event):
         except TimeoutError:
             if not allow_vpn_recovery or not initial["vpn_was_running"]:
                 raise
-            event("vpn_restart_used", True)
-            phone.restore_vpn()
-            wait_for(lambda: phone.edge_reachable(host, port), bool, 45, "VPN 恢复后云端仍不可达")
+            phone.restore_vpn(host, port, event)
+            wait_for(lambda: phone.edge_reachable(host, port), bool, 25, "返回聊天页后云端链路不可达")
         event("edge_reachable_after", True)
 
     with offline_window(phone, initial["radios"], event, recover_link):
@@ -239,17 +263,20 @@ def exercise(phone, initial, host, port, collector, allow_vpn_recovery, event):
         screen = wait_for(phone.screen, lambda s: transport(s) in ("offline", "reconnecting"), 65, "App 未确认断连")
         event("offline_transport", transport(screen))
         box = one(screen, "composer-input")
-        require(box.get("text", "") in EMPTY_COMPOSER, "输入框已有其他草稿")
-        phone.tap(box)
-        phone.shell("input text '" + question.replace(" ", "%s") + "'")
-        wait_for(phone.screen, lambda s: any(n.get("text") == question for n in nodes(s, "composer-input")),
-                 12, "离线输入回读失败")
-        ime = phone.shell("dumpsys input_method | grep -E 'mInputShown=|mIsInputViewShown=' || true")
-        if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:
-            phone.shell("input keyevent KEYCODE_BACK")
-        screen = wait_for(phone.screen, lambda s: any(n.get("text") == question for n in nodes(s, "composer-input"))
-                          and any(n.get("content-desc") == "发送" for n in nodes(s, "composer-send")),
-                          12, "发送键未就绪")
+        if box.get("text") == question:
+            event("draft_source", "verified_unsent_fixture")
+        else:
+            require(box.get("text", "") in EMPTY_COMPOSER, "输入框已有其他草稿")
+            phone.tap(box)
+            wait_for(phone.screen, lambda s: any(n.get("focused") == "true" for n in nodes(s, "composer-input")),
+                     25, "聊天输入框未获得焦点")
+            phone.shell("input text '" + question.replace(" ", "%s") + "'")
+            screen = wait_for(phone.screen, lambda s: any(n.get("text") == question for n in nodes(s, "composer-input")),
+                              25, "离线输入回读失败")
+            event("draft_source", "typed_offline")
+        # OPPO 的键盘上方有真实发送键。直接使用这一帧的位置，避免 BACK 误退页面或在布局变化时取旧坐标。
+        if not ready_to_send(screen, question):
+            screen = wait_for(phone.screen, lambda s: ready_to_send(s, question), 30, "发送键未就绪")
         require(transport(screen) in ("offline", "reconnecting"), "发送前断连事实失效")
         event("send_tap_intent", True)
         phone.tap(one(screen, "composer-send"))
@@ -287,6 +314,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="本次新建的 JSON 证据文件")
     parser.add_argument("--exercise-network", action="store_true", help="经授权后执行一次临时断网")
     parser.add_argument("--recover-vpn", action="store_true", help="原 VPN 链路未恢复时允许重启已有进程")
+    parser.add_argument("--resume-unsent", type=Path, help="接续失败报告中已核实从未点发送的本工具草稿")
     args = parser.parse_args()
     require(bool(re.fullmatch(r"[0-9a-f]{40}", args.expected_release)), "需要完整 release SHA")
     require(bool(re.fullmatch(r"[0-9a-f]{64}", args.apk_sha256)), "需要 APK SHA-256")
@@ -306,7 +334,10 @@ def main():
     require(phone.edge_reachable(edge.hostname, edge.port), "OPPO 无法连接配置的云端入口")
     screen = wait_for(phone.screen, lambda s: transport(s) == "online" and len(nodes(s, "composer-input")) == 1,
                       40, "请先在 OPPO 正常聊天页建立连接")
-    require(one(screen, "composer-input").get("text", "") in EMPTY_COMPOSER, "输入框已有其他草稿")
+    previous = json.loads(args.resume_unsent.read_text(encoding="utf-8")) if args.resume_unsent else None
+    question, since = question_for_run(previous, args.apk_sha256, args.expected_release)
+    draft = one(screen, "composer-input").get("text", "")
+    require(draft in EMPTY_COMPOSER or (previous is not None and draft == question), "输入框已有其他草稿")
     require(not nodes(screen, "dock-queue") and not nodes(screen, "msg-pending"), "已有其他请求在排队或等待回复")
     collector = urls["COLLECTOR_URL"].rstrip("/")
     exact_matches(collector, f"preflight-{secrets.token_hex(5)}", int(time.time() * 1000))
@@ -328,7 +359,7 @@ def main():
 
     try:
         if args.exercise_network:
-            exercise(phone, initial, edge.hostname, edge.port, collector, args.recover_vpn, record)
+            exercise(phone, initial, edge.hostname, edge.port, collector, question, since, args.recover_vpn, record)
             check_release(args.expected_release)
             require(phone.package_hash() == args.apk_sha256, "验收前后安装包不同")
         record("status", "passed")

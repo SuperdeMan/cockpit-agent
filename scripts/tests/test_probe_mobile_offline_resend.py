@@ -2,7 +2,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from scripts.probe_mobile_offline_resend import PKG, displayed_reply, offline_window, one_trace, queued
+from scripts.probe_mobile_offline_resend import (
+    PKG, QUESTION_PREFIX, Phone, displayed_reply, offline_window, one_trace, question_for_run, queued, ready_to_send,
+)
 
 
 def ui(*items):
@@ -11,6 +13,7 @@ def ui(*items):
         ET.SubElement(root, "node", {
             "package": PKG, "resource-id": test_id, "text": text, "content-desc": label,
             "class": "android.widget.EditText" if test_id == "composer-input" else "android.widget.TextView",
+            "enabled": "true",
             "bounds": f"[0,{y}][100,{y+20}]",
         })
     return root
@@ -42,6 +45,44 @@ def test_duplicate_server_rows_are_not_one_delivery():
     assert one_trace([row]) == row["trace_id"]
     with pytest.raises(RuntimeError, match="多个"):
         one_trace([row, {"trace_id": "fedcba0987654321"}])
+
+
+def test_only_the_matching_draft_and_actual_send_action_are_tapped():
+    q = QUESTION_PREFIX + "Q1234567890."
+    draft = ("composer-input", q, "", 50)
+    assert ready_to_send(ui(draft, ("composer-send", "", "发送", 50)), q)
+    assert not ready_to_send(ui(draft, ("composer-send", "", "停止播报", 50)), q)
+    assert not ready_to_send(ui(("composer-input", "其他草稿", "", 50), ("composer-send", "", "发送", 50)), q)
+
+
+def test_retry_accepts_only_the_probes_provably_unsent_fixture():
+    q = QUESTION_PREFIX + "Q1234567890."
+    prev = {"status": "failed", "question": q, "started_ms": 5000, "apk_sha256": "apk", "release_sha": "sha"}
+    assert question_for_run(prev, "apk", "sha") == (q, 3000)
+    for change in ({"send_tap_intent": True}, {"question": "不是本工具的草稿"}, {"release_sha": "older"}):
+        with pytest.raises(RuntimeError):
+            question_for_run({**prev, **change}, "apk", "sha")
+
+
+def test_vpn_stays_foreground_until_the_original_edge_is_reachable():
+    commands = []
+    class Fake:
+        def shell(self, command):
+            commands.append(command)
+            if command.startswith("cmd package resolve-activity"):
+                return "com.tailscale.ipn/.MainActivity"
+            return ""
+
+        def edge_reachable(self, host, port):
+            commands.append("link-confirmed")
+            return True
+
+    events = {}
+    Phone.restore_vpn(Fake(), "service.example", 8443, events.__setitem__)
+    assert events == {"vpn_foreground_recovery": True}
+    assert "am force-stop com.tailscale.ipn" not in commands
+    assert commands.index("link-confirmed") < len(commands) - 1
+    assert commands[-1].endswith(f"{PKG}/.MainActivity")
 
 
 @pytest.mark.parametrize("wifi_in_airplane", [False, True])

@@ -18,7 +18,9 @@ python -X utf8 -m scripts.probe_mobile_offline_resend @versions --exercise-netwo
 
 第二条命令每次执行一轮，需已获临时修改手机网络的授权。每次使用新的证据文件名。开启飞行模式后若 Wi-Fi 仍开，脚本暂时关闭它。手机失去云端链路且 App 显示断连后，脚本在聊天框输入并发送一条带唯一标记的只读问题。验收同时检查队列项、等待气泡和断网期间云端零匹配。网络开关在退出离线阶段时恢复，包含失败路径。只有单独允许重启原 VPN 时才传 `--recover-vpn`。
 
-重连后须在同一 App 进程中看到完整的本轮回复，collector 中须恰好有一个成功 trace、零动作。额外观察 15 秒，再次核对唯一性。报告记录网络是否自行恢复，以及是否重启过 VPN。已有 Maestro 驱动时，可用 [03 界面复核](03-offline-resend.yaml) 对含本轮标记的助手气泡作附加检查，将报告的 `reference` 传为 `E02_REFERENCE`。普通 Maestro 标签批次和离线 CI 继续各跑自己的用例。
+重连后须在同一 App 进程中看到完整的本轮回复，collector 中须恰好有一个成功 trace、零动作。额外观察 15 秒，再次核对唯一性。报告区分自动恢复、让原 VPN 回到前台、重启 VPN。需要辅助恢复时，手机实际连通云端入口后才回聊天页。若上一轮在点发送前失败且留下本工具的草稿，可在新一轮传 `--resume-unsent <失败报告>`，脚本会核对原文、包、云端版本和云端零匹配。
+
+已有 Maestro 驱动时，可对含本轮标记的助手气泡作附加检查，将报告的 `reference` 传为 `E02_REFERENCE`。[03 界面复核](03-offline-resend.yaml)
 
 ## Maestro 开发包运行前提
 
