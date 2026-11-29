@@ -1,7 +1,7 @@
 # QA 轮当前交接：已闭合范围、生产证据与剩余活项
 
 > 状态：**开发批与安全主链已闭合，QA 验收仍非全绿**
-> 更新时间：2026-11-29（导航、赛事提醒、核心旅程运行器与音频抽样）
+> 更新时间：2026-11-30（OPPO 常驻包、断网补达、混合回复和 N07 赛前验收）
 > 受众：接手 QA、Planner、Info、语音/TTS 或发布验证的人
 > 历史流水：[`docs/agents-history.md`](../agents-history.md)（只追加，不在本页复述逐批过程）
 
@@ -32,6 +32,7 @@ v2 与 Jev 按 [后续路线图](../roadmap.md)推进。前版 `89b19956` 固定
 | 项目 | 最后登记事实 / 使用限制 |
 |---|---|
 | 当前生产 release | `f24893586f163599abf00d27c19ddc73233cc6bf`，2026-11-28 经授权部署。端侧按明确请求区分新闻播放、停止和内容追问。导航保留已验证的仓储品牌处理，其他会员制商户继续使用自身地图类别。当前专项见[冻结记录 §13.12](../design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。 |
+| OPPO 当前常驻包（2026-11-29） | `prod/8a6a6e0b5` 已装机并保留。正常输入框的四段回复与云端 414 个字符逐字对齐。[生产变体与设备验收](2026-11-30-oppo-prod-and-offline-delivery.md#常驻包与正常聊天) |
 | 历史 ac62b498 发布 | `ac62b498c8a0853e5556d472ce082bf2a1d7b1bf`，2026-11-28 经授权部署。已包含 `5a30fdb2` 的本地门店、车程和附近搜索修复，以及 `5bcad7ae` 的选中地点坐标绑定和规划畸形 ID 校验。业务复测按 [冻结记录 §13.12](../design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测) 登记。 |
 | 历史 c4f1b924 发布 | `c4f1b92439d6d70dbbc5661a9c5e0e898ef98ee0`，2026-11-22 经用户批准激活。包含 `2cd782ca` 的端侧拆句、延后与单站追加修复，`9d4d61ff` 的显式车控顺序和「先等」修复，以及本版的找站入参绑定和换站改派修复。历史两版发布与定点读数见 [本轮记录](../design/2026-11-22-v2-round17-and-en07.md)。 |
 | 当前 status / verify | release 与 running 同为 `f24893586f163599abf00d27c19ddc73233cc6bf`，独立 status 5/5 healthy、零 warning。`.artifacts/dev-stack-verifications/20261128T153215Z-f248935.json` 于新加坡时间 23:32 通过 `e2e_remote_safe`，模型为 `minimax:MiniMax-M3.1-Flash-Preview`。同 SHA 本地全量 13,013 passed、38 skipped、11 warnings，四道门禁、端侧 smoke 13/13、路由提示 175/175 与 162 项能力声明校验通过，[GitHub CI 8 项成功](https://github.com/SuperdeMan/cockpit-agent/actions/runs/46158951722)。定点业务复测使用 `minimax:MiniMax-M3`。 |
@@ -281,7 +282,7 @@ release 连续。Artifact：`.artifacts/dev-stack-verifications/qa-news-repeat3-
 
 2026-11-29 在 `f2489358` 上用长会话探针的音频检查函数，抽取本版实际 NV06、MSE01、A3-2 的签名测试回复。MiniMax `speech-2.8-turbo` 三段均返回可播放 PCM 并正常 done。分别为 56、308、191 字。最长一段另做三次打断，取消后到达 2–3 帧，在途尾帧均为 16 ms，连接均在 31 ms 关闭，符合现行在途窗口判据。输入 trace、文本 SHA-256 和 PCM 指标在 `.artifacts/dev-stack-verifications/f2489358-fresh-business-tts-20261129.json`。本次覆盖当前版本的业务音频通道，完整长会话各 persona 和混合意图真人盲听仍按原范围签收。
 
-11 月正式复跑的六条未全过旅程和两条未测旅程，逐条接续看[冻结记录 §13.12](../design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。其中 NB11 现在核对所选门店的动作坐标，N07 按第一场的真实开球时间判断是否有条件验证赛前提醒。原始全量读数保留在 §2。OPPO 的[长对话与两轮真人唤醒](2026-11-29-oppo-long-chat-device-validation.md)及[短分片修复前后对照](2026-11-29-oppo-short-stream-frame-attribution.md)已取证。其余设备、真人声学与 AR10 的未签收项由[设备总表](../design/2026-09-14-android-remaining-todos.md)维护。
+11 月正式复跑的六条未全过旅程和两条未测旅程，逐条接续看[冻结记录 §13.12](../design/2026-10-09-v2-core-journey-freeze.md#1312-2026-11-28-定点复测)。其中 NB11 现在核对所选门店的动作坐标，N07 于 2026-11-30 命中当日首场赛前窗口，原场景 5/5，提醒全部清理。[赛前复跑](../design/2026-10-09-v2-core-journey-freeze.md#1313-n07-当日首场赛前窗口)原始全量读数保留在 §2。OPPO 的[长对话与两轮真人唤醒](2026-11-29-oppo-long-chat-device-validation.md)及[短分片修复前后对照](2026-11-29-oppo-short-stream-frame-attribution.md)已取证。新的常驻包、断网补达和已复现的同请求双终态见[OPPO 发布交接](2026-11-30-oppo-prod-and-offline-delivery.md)。其余设备、真人声学与 AR10 的未签收项由[设备总表](../design/2026-09-14-android-remaining-todos.md)维护。
 
 2026-09-28 接续：手册口语/复合句尚有规划方差；CA2-04 已承接确认轮完整结果，但不能替代上游派发/成功完成。
 本次新增空检索、后续问句落域和已派发超时按 [手册 §8 后续记录](../design/2026-09-26-manual-rag-colloquial-recall.md)维护；

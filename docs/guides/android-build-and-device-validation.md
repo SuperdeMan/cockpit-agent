@@ -122,6 +122,8 @@ AR01 留下过 SDK XML、NODE_ENV、NO_COLOR/FORCE_COLOR、Gradle 废弃项、�
 
 ## 5. 验包与装机：以实际产物为准
 
+切换 `APP_VARIANT` 会同时改变原生配置与 Expo `extra`。标准入口在 Gradle 前运行 CNG。复用已核实的镜像时，应同步本次变体生成的原生差异，并从签名 APK 分别回读应用名称、明文网络策略、`allowCustomServer` 和构建身份。2026-11-29 的 dev → prod 构建实证见[OPPO 常驻包记录](../reviews/2026-11-30-oppo-prod-and-offline-delivery.md#常驻包与正常聊天)。
+
 构建脚本会检查 KWS/ORT `.so`、release 内嵌 bundle、`assets/app.config` 的 variant/build SHA，并打印签名指纹和最终 APK 路径。当前保留 arm64-v8a 与 armeabi-v7a；不能为了跑快而缩减 ABI 或改变签名后仍沿用原验收结论。
 
 1. 从本次构建日志取实际 APK 路径，不按目录修改时间猜“最新包”。

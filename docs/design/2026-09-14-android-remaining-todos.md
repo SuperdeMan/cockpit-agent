@@ -6,6 +6,8 @@
 > 代码基线：梳理起点 `af7a009b`（main，clean，`target=cloud`，生产 release `43436398`）；本日推进落在
 > `c036fd14`（mobile）+ `696899b5`（orchestrator）+ `cbf17b96` / `883452d2`（mobile，真机上抓到的第六、七条）+ `9ced633b`（docs / flow 03）——用户授权后**已 push，已 deploy `9ced633b`**（dry-run 零阻断 → apply submitted → status 5/5 healthy、`running_release_sha` 对齐 → verify verified `20260914T085337Z-9ced633.json`）；发布后矩阵复跑见 §6。
 
+当前 OPPO 常驻包为 `prod/8a6a6e0b5`，已完成正常聊天入口长答复验并留机。[产物身份和设备状态](../reviews/2026-11-30-oppo-prod-and-offline-delivery.md#常驻包与正常聊天)
+
 ## 0. 一句话
 
 Android 的工程主干（M0～M4、UX v2 B1–B5、AR01～AR09 工程批、打磨 A–G、四项体验修正、性能两轮、语音采纳）
@@ -37,7 +39,7 @@ Android 的工程主干（M0～M4、UX v2 B1–B5、AR01～AR09 工程批、打�
 | ID | 事项 | 出处 | 卡点 / 判断 | 接续入口 |
 |---|---|---|---|---|
 | E-01 | 渲染放大：Provider 整份 store 订阅、FlashList `extraData` 每渲染新数组、`usePresence` 未 memo、挂起确认时每秒整树重渲 | [性能评审 §2.4 / §6-10](../reviews/2026-09-12-android-performance-latency-review.md) | 2026-11-29 OPPO 已取得 50/500 条滚动、分片及常驻包真实长答的 JS 线程占用。图文档另有 JS 定时器延迟与列表布局提交。短分片已定位到文字呈现节拍与静态卡片合成开销，`0f0c9105` 完成修复和原包对照。共享 Provider 的订阅开销仍待组件级取证。[分场景基线](../reviews/2026-11-29-oppo-long-chat-device-validation.md) · [短分片修复](../reviews/2026-11-29-oppo-short-stream-frame-attribution.md) | `features/assistant/AssistantProvider.tsx`、`features/chat/ChatScreen.tsx`、`usePresence.ts` |
-| E-02 | Maestro 03（断网入队恢复补达）在飞行模式段挂 driver，两包三趟 | [打磨批集中处理表 #6](2026-09-10-android-ui-polish-batches.md#集中处理表交用户单独授权) | App 侧两条假设已被推翻（树不每秒变、光球不是变量），剩 driver 自己在飞行模式下 hierarchy 取数不回。修法在 flow 不在 App：把 `setAirplaneMode` 换成不经 driver 的断网（runner 用 `cmd connectivity airplane-mode` 分三段跑，`launchApp: stopApp: false` 接续），并把「关飞行模式后 Tailscale 不自愈」写进 runner（`am force-stop com.tailscale.ipn` + 重启）。补达语义本身已有一次真机旁证。**本日顺手改了 flow 本身的两处**（未在设备上跑）：① 计时器不再用 `waitForAnimationToEnd`——光球 09-13 起空闲 30s 静置，它会提前返回；② 末尾加 `bubble-resend` 不可见断言——§1 #1 之后，帧写进死 socket 也会让 `msg-pending` 消失，那不是补达 | `mobile/e2e/03-offline-resend.yaml`、`mobile/e2e/README.md` |
+| E-02 | 断网入队、重连后唯一补达 | [原问题 #6](2026-09-10-android-ui-polish-batches.md#集中处理表交用户单独授权) | **2026-11-29 业务闭环已取得真机证据。** 三次获准断网，第一轮未发送，后两轮各唯一送达。第三轮有离线队列裁图、恢复前云端零条、重连后完整回复和 15 秒稳定期唯一回读。`e57c1705` 的 OCR 修正在该裁图回放通过，修正后独立全自动实机复跑待下一次授权。 | [运行入口](../../mobile/e2e/README.md#03-断网入队与补达) · [原始尝试与回放](../reviews/2026-11-30-oppo-prod-and-offline-delivery.md#e-02-断网入队与补达) |
 | E-03 | AR09 P1 长对话离线压测 | [余项收口 §7 E-05](2026-09-10-ar-residuals-closeout.md) | **OPPO P1 已取证（2026-11-29）**。开发包完成 50/500 条纯文字和长中文嵌套卡片的三轮实测。常驻包完成一条真实长答及滚动。各包身份和滚动见[首轮实测](../reviews/2026-11-29-oppo-long-chat-device-validation.md)，短分片见[修复前后真机读数](../reviews/2026-11-29-oppo-short-stream-frame-attribution.md)。 | [使用入口](../../mobile/README.md#长对话离线压测) |
 | E-04 | catalog 预筛 `PLANNER_CATALOG_TOP_K` 20→8 / 前缀缓存（prompt 10.5k token 里 13.6k 字符每轮相同、`cache_hit` 0） | 性能评审 §3.3 / §6-9 | 云端；要过落域门禁（`eval_intent_adversarial --suite gate`）与 M1a 顺序契约的重新 A/B。规划 LLM p50 2.29s 是现在整条链路最大的单段 | `orchestrator/cloud/context.py`、`planning.py`（catalog 渲染） |
 | E-05 | manifest 加「必填槽」声明 → 「只在必填槽缺失时才重试」 | 性能评审 §9.2 | 离线 A/B：14 轮强制重试里 8 轮纯代价、3 轮有益，但 `slots: [query, limit]` 只是名字列表，表达不出更细的规则。新字段要走 SDK loader → Registry round-trip → Step 装配 → pending serialize 整条链（CLAUDE.md §3） | `agents/_sdk/manifest.py`、`registry/`、`orchestrator/cloud/retry_policy.py` |
@@ -52,7 +54,7 @@ Android 的工程主干（M0～M4、UX v2 B1–B5、AR01～AR09 工程批、打�
 | ~~D-03~~ | 手机侧文字轮分段时延一格没取到 | 性能评审 §9.7 | **本日取到一格**（§5）：`发送→排定` 3061ms。装置：Maestro driver 在对话页两次挂死于 `viewHierarchy` / `isWindowUpdating`，但 `inputText` 已把中文打进输入框——之后用 adb 点发送即可，不必等 driver | §5 |
 | D-04 | 折叠机桌面姿态舞台内嵌地图 | 四项修正 §7.3 | 用户 2026-09-14 口述「会出地图」，无截图；要一张 Xiaomi 90° 姿态下的 `stage-map` 截图才算证据 | Xiaomi compare |
 | D-05 | AR02 完整设备矩阵：视觉失败 / 超时 / 进程中断，六态免唤醒 × 视觉并发，S2S 并发 | [AR02 实施记录](2026-09-07-ar02-capture-privacy-implementation.md) | 只缺时间；改原生实现要重记 APK 身份 | AR02 记录末节 |
-| D-06 | AR03 余项：多段段链（prod 无段数出口，要构造）、横屏 × 层内停止键交叉 | [AR03 实施记录](2026-09-08-ar03-stop-playback-landscape-implementation.md) | 横屏只有 Xiaomi 外屏够得到（R1） | AR03 记录第十节 |
+| D-06 | AR03 多段段链中途停播、横屏层内停止键 | [AR03 记录](2026-09-08-ar03-stop-playback-landscape-implementation.md) | OPPO `prod/8a6a6e0b5` 的轮次时间线已可关联分段事件。真正的端云分组暴露同请求双终态，手机只收本地回执，完整多段停播尚未签收。横屏交叉仍需 Xiaomi 外屏。 | [设备与只读线协议对照](../reviews/2026-11-30-oppo-prod-and-offline-delivery.md#d-06-多段停播与混合终态) |
 | D-07 | AR05 V07 设备权限拒绝未验；V12 横屏未取证 | [AR05 §9.5](2026-09-09-ar05-structured-contracts-implementation-plan.md) | 撤麦克风权限后的 `device.permission_denied` issue 卡；横屏同 D-06 | `probe_ar05_matrix.py` |
 
 ### 2.3 H｜缺真人、外部条件、产品裁决或授权
