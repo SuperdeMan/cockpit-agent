@@ -4,7 +4,7 @@
 //  · 过程区折叠条 / 回执切换 / 追问 chips（v3 P2b 起在回答末尾，替掉原来的 follow-up 链接）三处的触控高度 ≥44。
 import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
-import { Modal, ScrollView, Text } from 'react-native'
+import { Modal, ScrollView, Text, View } from 'react-native'
 
 jest.mock('react-native-reanimated', () => require('./support/reanimatedMock'))
 const mockSetStringAsync = jest.fn(async (_text: string) => true)
@@ -167,6 +167,25 @@ test('打断留痕：一个字没出就被打断只出一次「已打断」（�
     expect(partial.root.findAllByProps({ testID: 'bubble-text' }).length).toBeGreaterThan(0)
     expect(texts(partial).filter((t) => t === '已打断')).toHaveLength(1)
   } finally { await act(async () => { partial.unmount() }) }
+})
+
+test('末条流式回答复用卡片绘制，结束或换轮时释放，展开状态保留', async () => {
+  const card = CARD_FIXTURES.find((f) => f.card.type === 'card_group')!.card
+  const msg = { id: 'stream-card', role: 'assistant', text: '正文', streaming: true, uiCard: card } as Msg
+  const view = await mount(bubble(msg, { latestCard: true }))
+  const activeLayers = () => view.root.findAll((node) => node.type === View && node.props.renderToHardwareTextureAndroid === true)
+  const toggle = () => view.root.findAllByProps({ testID: 'card-group-more' }).find((node) => typeof node.props.onPress === 'function')!
+  try {
+    expect(activeLayers()).toHaveLength(1)
+    await act(async () => { toggle().props.onPress() })
+    expect(toggle().props.accessibilityState.expanded).toBe(true)
+    await act(async () => { view.update(bubble({ ...msg, streaming: false }, { latestCard: true })) })
+    expect(activeLayers()).toHaveLength(0)
+    expect(toggle().props.accessibilityState.expanded).toBe(true)
+    await act(async () => { view.update(bubble(msg, { latestCard: false })) })
+    expect(activeLayers()).toHaveLength(0)
+    expect(toggle().props.accessibilityState.expanded).toBe(true)
+  } finally { await act(async () => { view.unmount() }) }
 })
 
 test('v3 DR-1：行车档下记录里的卡是行车摘要（与语音层同一张），泊车是全量卡；车控结果卡同理', async () => {

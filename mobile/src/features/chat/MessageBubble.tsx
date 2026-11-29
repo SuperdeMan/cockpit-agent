@@ -44,6 +44,10 @@ const PROACTIVE_ICON: Record<string, IconName> = {
   reminder_fired: 'clock',
 }
 
+// Android 的卡壳投影向外延伸。给纹理留出边距，负 margin 保持卡片位置与触摸范围。
+const CARD_SHADOW_INSET = 12
+const cardSurfaceStyle = { padding: CARD_SHADOW_INSET, margin: -CARD_SHADOW_INSET }
+
 function ProcessFold({ p, msg, driving, fontScale }: { p: Palette; msg: Msg; driving: boolean; fontScale: FontScalePref }) {
   const [open, setOpen] = useState(false)
   const steps = msg.process || []
@@ -122,6 +126,8 @@ export interface BubbleProps {
   chips?: FollowUpChip[]
   /** 循环类小动效要不要动（reduce-motion，判据 orbPolicy.loopsAnimated；B4-3） */
   loops: boolean
+  /** 当前列表末条带卡片的消息可以在文字上屏期间复用卡片的绘制结果。 */
+  latestCard?: boolean
   /** 此刻行车档（§6「过程区单行」、chips 目标 56）：与消息自带的 `Msg.driving` 取或 */
   driving: boolean
   fontScale?: FontScalePref
@@ -133,7 +139,7 @@ export interface BubbleProps {
   resent?: boolean
 }
 
-export function MessageBubble({ p, msg, uncertain, draft, awaiting, interrupted, s2s, vision, receipt, chips, loops, driving, fontScale = 'normal', onSend, onResend, resent }: BubbleProps) {
+export function MessageBubble({ p, msg, uncertain, draft, awaiting, interrupted, s2s, vision, receipt, chips, loops, driving, fontScale = 'normal', onSend, onResend, resent, latestCard = false }: BubbleProps) {
   const [copied, setCopied] = useState(false)
   const [hint, setHint] = useState(false)
   // 回答文字匀速上屏（2026-09-18）：记录里的 msg.text 逐片即时累积，**只有显示**按节拍追（判据 streamReveal.ts）；
@@ -273,7 +279,14 @@ export function MessageBubble({ p, msg, uncertain, draft, awaiting, interrupted,
           driving ? (
             <DrivingCardSummary p={p} fontScale={fontScale} card={msg.uiCard} onSend={onSend} />
           ) : (
-            <CardRenderer p={p} card={msg.uiCard} onSend={onSend} />
+            <View
+              style={cardSurfaceStyle}
+              pointerEvents="box-none"
+              collapsable={false}
+              renderToHardwareTextureAndroid={latestCard && (!!msg.streaming || shownText.length < msg.text.length)}
+            >
+              <CardRenderer p={p} card={msg.uiCard} onSend={onSend} />
+            </View>
           )
         ) : null}
         {/* 车控结果卡（D17）：与回执「执行」行同一份逐项结果；媒体控制不出卡 */}

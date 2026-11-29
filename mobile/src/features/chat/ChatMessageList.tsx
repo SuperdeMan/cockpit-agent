@@ -17,13 +17,15 @@ type Props = ListProps & {
   fontScale: FontScalePref
   singleColumn: boolean
   dividers?: Record<string, string>
-  bubbleProps(item: Msg): Omit<BubbleProps, 'p' | 'msg' | 'fontScale'>
+  bubbleProps(item: Msg): Omit<BubbleProps, 'p' | 'msg' | 'fontScale' | 'latestCard'>
 }
 
-export function ChatMessageList({ listRef, p, fontScale, singleColumn, dividers, bubbleProps, ...list }: Props) {
+export function ChatMessageList({ listRef, p, fontScale, singleColumn, dividers, bubbleProps, data, ...list }: Props) {
+  const lastId = data?.[data.length - 1]?.id
   return (
     <FlashList
       {...list}
+      data={data}
       ref={listRef}
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: STICK_TO_BOTTOM_THRESHOLD, startRenderingFromBottom: true }}
       scrollEventThrottle={100}
@@ -39,7 +41,7 @@ export function ChatMessageList({ listRef, p, fontScale, singleColumn, dividers,
               {dividers[item.id]}
             </Text>
           ) : null}
-          <MessageBubble p={p} msg={item} fontScale={fontScale} {...bubbleProps(item)} />
+          <MessageBubble p={p} msg={item} fontScale={fontScale} latestCard={!!item.uiCard && item.id === lastId} {...bubbleProps(item)} />
         </View>
       )}
     />
