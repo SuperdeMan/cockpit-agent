@@ -11638,3 +11638,7 @@ Maestro 第二次 eraseText 遇设备服务超时/宿主 heartbeat 文件锁，�
 ## 2026-11-29 OPPO 长对话与真人唤醒
 
 - `d7d1bc90` 增加长中文和嵌套卡片负载、JS 定时器延迟与 FlashList 布局提交计数。OPPO 上完成 50/500 条纯文字和图文对照，并在恢复的常驻包 `521270e0b` 上核对真实长答与两轮真人唤醒。包指纹、分组读数、复测入口和设备恢复见 [OPPO 真机记录](reviews/2026-11-29-oppo-long-chat-device-validation.md)。
+
+## 2026-11-29 OPPO 短分片卡顿修复
+
+- `0f0c9105` 将正文推进对齐显示帧，并在末条卡片回答上屏期间复用原生绘制。原包和修复包的 50/500 条真机读数、文字到达节奏、卡片状态以及常驻包恢复见[归因与复测报告](reviews/2026-11-29-oppo-short-stream-frame-attribution.md)。

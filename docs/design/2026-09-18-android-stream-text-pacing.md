@@ -53,7 +53,7 @@ PC 探针（同一 WS 契约、同一云栈、`memory_enabled=false`）：
   至少 1 个字、不越过真实文本；真实文本不是已显示文本的延长（final 剥 markdown、气泡复用）⇒ 直接跳到位。
 - `features/chat/useRevealedText.ts`：挂载直出全文（历史恢复 / 复用 / 层升起时已流出的部分不重放）；挂载后文本**延长**就追——
   逐片流式增量、只在 final 里到达的整段（unary Agent）、executor 整步话术、错误文案同一种走法（§7 之后；此前只追流式中长出来的）；
-  换 id 直出；用户气泡不追；不看 reduce-motion（不是循环动效，它替代的「一段一段蹦」对动效敏感的人更糟）。节拍用 `setInterval`，只在有积压时存在。
+  换 id 直出；用户气泡不追；不看 reduce-motion（不是循环动效，它替代的「一段一段蹦」对动效敏感的人更糟）。9 月版本用 `setInterval`。2026-11-29 起有积压时在显示帧上检查同一节拍，追平时撤销下一帧。[OPPO 定位与复测](../reviews/2026-11-29-oppo-short-stream-frame-attribution.md)
 - 消费点两处：`MessageBubble` 的助手正文、`VoiceSheet` 的回答区；光标跟着「还在长」走（流式中或显示未追到尾）。
 - `Msg.text`、TTS（`speech.delta`）、历史持久化、`turnView` 一个字不延迟——它们读的仍是记录。
 
