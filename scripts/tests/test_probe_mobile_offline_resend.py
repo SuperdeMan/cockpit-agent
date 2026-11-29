@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from scripts.probe_mobile_offline_resend import (
-    PKG, QUESTION_PREFIX, Phone, displayed_reply, offline_window, one_trace, question_for_run, queued, ready_to_send,
+    PKG, QUESTION_PREFIX, Phone, displayed_reply, offline_window, one_trace, question_for_run, queue_facts, ready_to_send,
 )
 
 
@@ -19,13 +19,17 @@ def ui(*items):
     return root
 
 
-def test_offline_draft_and_ordinary_pending_do_not_prove_queue_admission():
+def test_explicit_queue_is_distinct_from_draft_generic_offline_banner_and_pending():
     question = "Please repeat this reference. Q1234567890."
     pending = ("msg-pending", "正在思考", "", 80)
     dock = ("dock-queue", "", "", 120)
-    assert not queued(ui(("composer-input", question, "", 50), pending, dock), question)
-    assert not queued(ui(("", question, "", 50), pending), question)
-    assert queued(ui(("", question, "", 50), pending, dock), question)
+    generic = ("presence-capsule", "已断开 · 消息会排队", "", 110)
+    observed = queue_facts(ui(("composer-input", question, "", 50), pending, generic), question)
+    assert observed["pending_visible"] and not observed["question_visible"] and not observed["explicit_queue"]
+    assert queue_facts(ui(("", question, "", 50), pending, dock), question)["explicit_queue"]
+    # 明确的一个排队项本身是独立证据，即便键盘遮住了列表中的等待气泡。
+    observed = queue_facts(ui(("", "1 条消息排队中，连上后自动补发", "", 100)), question)
+    assert observed["explicit_queue"] and not observed["pending_visible"]
 
 
 def test_old_matching_reply_or_still_queued_turn_cannot_pass():

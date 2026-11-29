@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -69,11 +70,17 @@ def transport(screen):
     return "unknown"
 
 
-def queued(screen, question):
-    # 只看本次输入、真实队列和等待气泡。普通的「连接断开，消息会排队」胶囊还没有消息入队。
-    has_question = any(content(n) == question for n in nodes(screen) if n.get("class") != "android.widget.EditText")
-    queue_item = nodes(screen, "dock-queue") or any("条消息排队中" in content(n) for n in nodes(screen))
-    return has_question and bool(queue_item) and bool(nodes(screen, "msg-pending"))
+def queue_facts(screen, question):
+    # 记录明确的队列项。键盘可能使问句和等待气泡离开可见区，各自记录，不要求三者同帧。
+    normalized = ["".join(content(n).split()) for n in nodes(screen)]
+    return {
+        "explicit_queue": bool(nodes(screen, "dock-queue")) or any(
+            re.search(r"(?<!\d)1条消息排队中", text) for text in normalized),
+        "pending_visible": bool(nodes(screen, "msg-pending")),
+        "question_visible": any(content(n) == question for n in nodes(screen)
+                                if n.get("class") != "android.widget.EditText"),
+        "app_nodes": len(normalized),
+    }
 
 
 def ready_to_send(screen, question):
@@ -177,11 +184,35 @@ class Phone:
     def vpn_running(self):
         return bool(self.shell(f"pidof {VPN} || true"))
 
+    def keyboard_visible(self):
+        flags = self.shell("dumpsys input_method | grep -m 3 -E 'mInputShown=|mIsInputViewShown=' || true")
+        return "mInputShown=true" in flags and "mIsInputViewShown=true" in flags
+
     def edge_reachable(self, host, port):
         # 主机和端口来自 cloud_endpoints 已校验的项目配置，只建立到该入口的 TCP 连接。
         result = subprocess.run([self.adb, "-s", self.serial, "shell", f"toybox nc -w 2 -W 2 {host} {port} </dev/null"],
                                 capture_output=True, timeout=7)
         return result.returncode == 0
+
+    def queue_pixels(self, crop, composer_top):
+        resumed = self.shell("dumpsys activity activities | grep topResumedActivity || true")
+        require(any(f" {PKG}/" in line for line in resumed.splitlines()), "截图时聊天 App 不在前台")
+        displays = self.shell("dumpsys display").split("DisplayDeviceInfo{")[1:]
+        active = [m[1] for block in displays if re.search(r"\bstate ON\b", block[:1400])
+                  and (m := re.search(r'uniqueId="local:(\d+)"', block[:450]))]
+        require(len(active) == 1, "无法确认唯一点亮的物理屏")
+        image = subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p", "-d", active[0]],
+                               capture_output=True, timeout=12, check=True).stdout
+        require(image.startswith(b"\x89PNG\r\n\x1a\n"), "手机截图格式无效")
+        command = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                   str(ROOT / "mobile/e2e/tools/read_queue_card.ps1"), "-CropPath", str(crop),
+                   "-ComposerTop", str(composer_top)]
+        result = subprocess.run(command, input=base64.b64encode(image), capture_output=True, timeout=20)
+        require(result.returncode == 0, "本机中文 OCR 不可用")
+        facts = json.loads(result.stdout)
+        facts["crop"] = crop.name
+        facts["crop_sha256"] = hashlib.sha256(crop.read_bytes()).hexdigest()
+        return facts
 
     def restore_vpn(self, host, port, event):
         activity = self.shell(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
@@ -243,7 +274,7 @@ def check_release(sha):
     require(not status["failures"], "云端版本或健康状态与预期不一致")
 
 
-def exercise(phone, initial, host, port, collector, question, since, allow_vpn_recovery, event):
+def exercise(phone, initial, host, port, collector, question, since, allow_vpn_recovery, event, output):
     event("question", question)
     reference = question.split()[-1].rstrip(".")
     event("reference", reference)
@@ -278,13 +309,40 @@ def exercise(phone, initial, host, port, collector, question, since, allow_vpn_r
         if not ready_to_send(screen, question):
             screen = wait_for(phone.screen, lambda s: ready_to_send(s, question), 30, "发送键未就绪")
         require(transport(screen) in ("offline", "reconnecting"), "发送前断连事实失效")
+        composer_top = bounds(one(screen, "composer-input"))[1]
         event("send_tap_intent", True)
         phone.tap(one(screen, "composer-send"))
-        wait_for(phone.screen, lambda s: queued(s, question), 25, "本条消息的队列和等待气泡未同时出现")
-        event("queue_seen", True)
+        event("sent_offline_ms", int(time.time() * 1000))
         offline_count = len(exact_matches(collector, question, since))
         event("matching_turns_offline", offline_count)
         require(offline_count == 0, "恢复网络前消息已到服务端")
+        witnesses = []
+        queue_seen = False
+        for attempt in range(2):
+            time.sleep(1)
+            crop = output.with_name(f"{output.stem}-queue-{attempt+1}.png")
+            witness = {}
+            try:
+                witness["pixels"] = phone.queue_pixels(crop, composer_top)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                witness["pixel_error"] = type(exc).__name__
+            try:
+                witness["ui"] = queue_facts(phone.screen(), question)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                witness["ui_error"] = type(exc).__name__
+            witnesses.append(witness)
+            event("offline_witnesses", witnesses)
+            queue_seen = (witness.get("ui", {}).get("explicit_queue", False)
+                          or witness.get("pixels", {}).get("explicit_single_queue", False))
+            if queue_seen:
+                break
+            if attempt == 0 and phone.keyboard_visible():
+                phone.shell("input keyevent KEYCODE_BACK")
+                event("keyboard_hidden_after_send", True)
+        event("queue_seen", queue_seen)
+        require(not phone.edge_reachable(host, port) and not exact_matches(collector, question, since),
+                "离线观测结束时链路或云端零匹配不成立")
+        event("offline_zero_verified_ms", int(time.time() * 1000))
 
     trace = wait_for(lambda: one_trace(exact_matches(collector, question, since)), bool, 95, "队列未补达到云端")
     event("trace_id", trace)
@@ -305,6 +363,7 @@ def exercise(phone, initial, host, port, collector, question, since, allow_vpn_r
     require(phone.shell(f"pidof {PKG}") == initial["pid"], "补达过程中 App 进程被替换")
     require(phone.radios() == initial["radios"], "回读时手机网络开关与试前不同")
     event("stable_matching_turns", 1)
+    require(queue_seen, "已完成传输与回复核对，离线界面的明确队列项仍待核实")
 
 
 def main():
@@ -338,7 +397,8 @@ def main():
     question, since = question_for_run(previous, args.apk_sha256, args.expected_release)
     draft = one(screen, "composer-input").get("text", "")
     require(draft in EMPTY_COMPOSER or (previous is not None and draft == question), "输入框已有其他草稿")
-    require(not nodes(screen, "dock-queue") and not nodes(screen, "msg-pending"), "已有其他请求在排队或等待回复")
+    require(not queue_facts(screen, question)["explicit_queue"] and not nodes(screen, "msg-pending"),
+            "已有其他请求在排队或等待回复")
     collector = urls["COLLECTOR_URL"].rstrip("/")
     exact_matches(collector, f"preflight-{secrets.token_hex(5)}", int(time.time() * 1000))
     initial = {"radios": radios, "pid": phone.shell(f"pidof {PKG}"), "vpn_was_running": phone.vpn_running()}
@@ -359,7 +419,8 @@ def main():
 
     try:
         if args.exercise_network:
-            exercise(phone, initial, edge.hostname, edge.port, collector, question, since, args.recover_vpn, record)
+            exercise(phone, initial, edge.hostname, edge.port, collector, question, since,
+                     args.recover_vpn, record, args.out)
             check_release(args.expected_release)
             require(phone.package_hash() == args.apk_sha256, "验收前后安装包不同")
         record("status", "passed")
