@@ -22,6 +22,8 @@ python -X utf8 -m scripts.probe_mobile_offline_resend @versions --exercise-netwo
 
 已有 Maestro 驱动时，可对含本轮标记的助手气泡作附加检查，将报告的 `reference` 传为 `E02_REFERENCE`。[03 界面复核](03-offline-resend.yaml)
 
+若传输与恢复均有证据，只有队列卡识别未过，可从同一报告的原始裁图重算。运行 `python -X utf8 -m scripts.probe_mobile_offline_resend @versions --replay-queue .artifacts/mobile-e02/run-1.json --out .artifacts/mobile-e02/replay-1.json`。它核对原裁图 SHA-256，单列回放结果，保留原记录。回放不占用手机。
+
 ## Maestro 开发包运行前提
 
 1. **Metro 在跑**：`cd mobile && npx expo start --dev-client`

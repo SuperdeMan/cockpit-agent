@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VPN = "com.tailscale.ipn"
 EMPTY_COMPOSER = {"", "输入文字，或按住说话…", "和小舟说点什么…"}
 QUESTION_PREFIX = "Please repeat this reference in your reply. "
+UNCONFIRMED_QUEUE = "已完成传输与回复核对，离线界面的明确队列项仍待核实"
 
 
 def require(ok: bool, message: str) -> None:
@@ -87,6 +88,27 @@ def ready_to_send(screen, question):
     inputs, buttons = nodes(screen, "composer-input"), nodes(screen, "composer-send")
     return (len(inputs) == len(buttons) == 1 and inputs[0].get("text") == question
             and buttons[0].get("content-desc") == "发送" and buttons[0].get("enabled") == "true")
+
+
+def explicit_pixel_queue(facts):
+    # ColorOS 这张卡的时钟图标可能被识别成前导 0。仍要求队列数是十进制 1，且有补发说明。
+    return (facts.get("resend_instruction") is True
+            and re.fullmatch(r"0*1", facts.get("queue_count_digits", "")) is not None)
+
+
+def read_queue_pixels(image, crop, composer_top):
+    require(image.startswith(b"\x89PNG\r\n\x1a\n"), "队列截图格式无效")
+    require(not crop.exists(), "队列取证裁图已存在")
+    command = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+               str(ROOT / "mobile/e2e/tools/read_queue_card.ps1"), "-CropPath", str(crop),
+               "-ComposerTop", str(composer_top)]
+    result = subprocess.run(command, input=base64.b64encode(image), capture_output=True, timeout=20)
+    require(result.returncode == 0, "本机中文 OCR 不可用")
+    facts = json.loads(result.stdout)
+    facts["explicit_single_queue"] = explicit_pixel_queue(facts)
+    facts["crop"] = crop.name
+    facts["crop_sha256"] = hashlib.sha256(crop.read_bytes()).hexdigest()
+    return facts
 
 
 def question_for_run(previous, apk, release):
@@ -203,16 +225,7 @@ class Phone:
         require(len(active) == 1, "无法确认唯一点亮的物理屏")
         image = subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p", "-d", active[0]],
                                capture_output=True, timeout=12, check=True).stdout
-        require(image.startswith(b"\x89PNG\r\n\x1a\n"), "手机截图格式无效")
-        command = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                   str(ROOT / "mobile/e2e/tools/read_queue_card.ps1"), "-CropPath", str(crop),
-                   "-ComposerTop", str(composer_top)]
-        result = subprocess.run(command, input=base64.b64encode(image), capture_output=True, timeout=20)
-        require(result.returncode == 0, "本机中文 OCR 不可用")
-        facts = json.loads(result.stdout)
-        facts["crop"] = crop.name
-        facts["crop_sha256"] = hashlib.sha256(crop.read_bytes()).hexdigest()
-        return facts
+        return read_queue_pixels(image, crop, composer_top)
 
     def restore_vpn(self, host, port, event):
         activity = self.shell(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
@@ -363,7 +376,48 @@ def exercise(phone, initial, host, port, collector, question, since, allow_vpn_r
     require(phone.shell(f"pidof {PKG}") == initial["pid"], "补达过程中 App 进程被替换")
     require(phone.radios() == initial["radios"], "回读时手机网络开关与试前不同")
     event("stable_matching_turns", 1)
-    require(queue_seen, "已完成传输与回复核对，离线界面的明确队列项仍待核实")
+    return queue_seen
+
+
+def replay_queue(source, output, apk, release):
+    """只重算已存在的队列裁图，原报告中的在线、离线和恢复事实原样校验。"""
+    live = json.loads(source.read_text(encoding="utf-8"))
+    reply = live.get("reply", {})
+    require(live.get("mode") == "exercise" and live.get("apk_sha256") == apk and live.get("release_sha") == release,
+            "原始记录的车道或版本不符")
+    require(live.get("status") == "passed" or (live.get("status") == "failed" and live.get("failure") == UNCONFIRMED_QUEUE),
+            "队列裁图回放不能覆盖其他现场故障")
+    require(live.get("send_tap_intent") and live.get("matching_turns_offline") == 0
+            and 0 < live.get("sent_offline_ms", 0) <= live.get("offline_zero_verified_ms", 0),
+            "缺少断网提交和恢复前的零匹配事实")
+    require(live.get("stable_matching_turns") == 1 and live.get("trace_id") and reply.get("matched_on_screen")
+            and reply.get("status") == "ok" and reply.get("actions") == 0
+            and live.get("edge_reachable_after") and live.get("restored_radios") == live.get("radios"),
+            "缺少唯一送达、回复或恢复证据")
+    require(not output.exists(), "回放输出文件已存在")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    for i, witness in enumerate(live.get("offline_witnesses", [])):
+        pixels = witness.get("pixels", {})
+        name = pixels.get("crop", "")
+        if not name:
+            continue
+        require(Path(name).name == name and name.endswith(".png"), "裁图不在原报告目录")
+        path = (source.parent / name).resolve()
+        require(path.is_relative_to(source.parent.resolve()), "裁图不在原报告目录")
+        image = path.read_bytes()
+        digest = hashlib.sha256(image).hexdigest()
+        require(digest == pixels.get("crop_sha256"), "裁图指纹与原始采样不一致")
+        crop = output.with_name(f"{output.stem}-row-{i+1}.png")
+        facts = read_queue_pixels(image, crop, composer_top=60)
+        if facts["explicit_single_queue"]:
+            receipt = {"mode": "replay", "status": "passed", "source": source.name,
+                       "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "original_status": live["status"],
+                       "apk_sha256": apk, "release_sha": release, "trace_id": live["trace_id"],
+                       "original_crop_sha256": digest, "pixels": facts}
+            with output.open("x", encoding="utf-8") as stream:
+                json.dump(receipt, stream, ensure_ascii=False, indent=2)
+            return
+    raise RuntimeError("原始裁图不能证实一条消息排队中")
 
 
 def main():
@@ -374,9 +428,15 @@ def main():
     parser.add_argument("--exercise-network", action="store_true", help="经授权后执行一次临时断网")
     parser.add_argument("--recover-vpn", action="store_true", help="原 VPN 链路未恢复时允许重启已有进程")
     parser.add_argument("--resume-unsent", type=Path, help="接续失败报告中已核实从未点发送的本工具草稿")
+    parser.add_argument("--replay-queue", type=Path, help="仅反查原始裁图和既有传输证据，离线重算队列判据")
     args = parser.parse_args()
     require(bool(re.fullmatch(r"[0-9a-f]{40}", args.expected_release)), "需要完整 release SHA")
     require(bool(re.fullmatch(r"[0-9a-f]{64}", args.apk_sha256)), "需要 APK SHA-256")
+    if args.replay_queue:
+        require(not (args.exercise_network or args.recover_vpn or args.resume_unsent), "回放与真机操作互斥")
+        replay_queue(args.replay_queue, args.out, args.apk_sha256, args.expected_release)
+        print(f"replay passed，证据 {args.out}")
+        return
     env = dict(os.environ)
     env.update(read_root_env(ROOT, {"TAILNET_FQDN"}))
     target = resolve_e2e_target(ROOT, explicit=None, environ=env)
@@ -419,10 +479,12 @@ def main():
 
     try:
         if args.exercise_network:
-            exercise(phone, initial, edge.hostname, edge.port, collector, question, since,
-                     args.recover_vpn, record, args.out)
+            queue_seen = exercise(phone, initial, edge.hostname, edge.port, collector, question, since,
+                                  args.recover_vpn, record, args.out)
             check_release(args.expected_release)
             require(phone.package_hash() == args.apk_sha256, "验收前后安装包不同")
+            record("end_identities_verified", True)
+            require(queue_seen, UNCONFIRMED_QUEUE)
         record("status", "passed")
     except (OSError, RuntimeError, ValueError, KeyboardInterrupt) as exc:
         record("status", "failed")

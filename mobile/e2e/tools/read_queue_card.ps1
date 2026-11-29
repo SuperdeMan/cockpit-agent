@@ -33,8 +33,8 @@ function Get-QueueText([string]$Text) {
     return (($Text -replace '\s','').Replace('氵肖','消').Replace('衤卜','补'))
 }
 $matching = @($lines | Where-Object { (Get-QueueText $_.Text) -match '条消息排队中|连上后自动补发' })
-$compact = Get-QueueText ($lines.Text -join '')
-$queue = [bool]($compact -match '(?<!\d)1条消息排队中')
+$compact = Get-QueueText ($matching.Text -join '')
+$digits = [regex]::Match($compact, '(?<![0-9])([0-9]+)条消息排队中').Groups[1].Value
 $instruction = $compact.Contains('连上后自动补发')
 
 # OCR 命中时只留文字行。未命中时保留输入框上方的一小块，供本机复核，不导出整屏或 OCR 全文。
@@ -60,5 +60,5 @@ try {
 } finally {
     $crop.Dispose(); $image.Dispose(); $imageStream.Dispose(); $bitmap.Dispose(); $random.Dispose(); $stream.Dispose()
 }
-[ordered]@{ explicit_single_queue=$queue; resend_instruction=$instruction; recognized_lines=$lines.Count;
+[ordered]@{ queue_count_digits=$digits; resend_instruction=$instruction; recognized_lines=$lines.Count;
             crop_bounds=@($left,$top,$right,$bottom) } | ConvertTo-Json -Compress

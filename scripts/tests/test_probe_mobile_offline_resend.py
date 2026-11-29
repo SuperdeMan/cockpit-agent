@@ -1,7 +1,10 @@
+import hashlib
+import json
 import xml.etree.ElementTree as ET
 
 import pytest
 
+from scripts import probe_mobile_offline_resend as probe
 from scripts.probe_mobile_offline_resend import (
     PKG, QUESTION_PREFIX, Phone, displayed_reply, offline_window, one_trace, question_for_run, queue_facts, ready_to_send,
 )
@@ -57,6 +60,37 @@ def test_only_the_matching_draft_and_actual_send_action_are_tapped():
     assert ready_to_send(ui(draft, ("composer-send", "", "发送", 50)), q)
     assert not ready_to_send(ui(draft, ("composer-send", "", "停止播报", 50)), q)
     assert not ready_to_send(ui(("composer-input", "其他草稿", "", 50), ("composer-send", "", "发送", 50)), q)
+
+
+@pytest.mark.parametrize("digits,expected", [("1", True), ("01", True), ("0", False), ("11", False), ("101", False), ("", False)])
+def test_clock_icon_may_add_leading_zero_but_cannot_turn_another_count_into_one(digits, expected):
+    assert probe.explicit_pixel_queue({"queue_count_digits": digits, "resend_instruction": True}) is expected
+    assert not probe.explicit_pixel_queue({"queue_count_digits": digits, "resend_instruction": False})
+
+
+def test_replay_requires_transport_receipt_original_crop_and_separate_result(tmp_path, monkeypatch):
+    crop = tmp_path / "captured.png"
+    crop.write_bytes(b"recorded crop")
+    hashed = hashlib.sha256(crop.read_bytes()).hexdigest()
+    source = tmp_path / "live.json"
+    output = tmp_path / "replay.json"
+    receipt = {"mode": "exercise", "status": "failed", "failure": probe.UNCONFIRMED_QUEUE, "apk_sha256": "a",
+               "release_sha": "b", "send_tap_intent": True, "sent_offline_ms": 10, "offline_zero_verified_ms": 30,
+               "matching_turns_offline": 0, "stable_matching_turns": 1, "trace_id": "1234567890123456",
+               "radios": {"airplane": "0"}, "restored_radios": {"airplane": "0"}, "edge_reachable_after": True,
+               "reply": {"status": "ok", "actions": 0, "matched_on_screen": True},
+               "offline_witnesses": [{"pixels": {"crop": crop.name, "crop_sha256": hashed}}]}
+    source.write_text(json.dumps(receipt), encoding="utf-8")
+    monkeypatch.setattr(probe, "read_queue_pixels", lambda *a, **kw: {"explicit_single_queue": True})
+    probe.replay_queue(source, output, "a", "b")
+    assert json.loads(source.read_text(encoding="utf-8"))["status"] == "failed"
+    assert json.loads(output.read_text(encoding="utf-8"))["mode"] == "replay"
+    crop.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="指纹"):
+        probe.replay_queue(source, tmp_path / "second.json", "a", "b")
+    source.write_text(json.dumps({**receipt, "failure": "连接未恢复"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="其他现场故障"):
+        probe.replay_queue(source, tmp_path / "third.json", "a", "b")
 
 
 def test_retry_accepts_only_the_probes_provably_unsent_fixture():
