@@ -11634,3 +11634,7 @@ Maestro 第二次 eraseText 遇设备服务超时/宿主 heartbeat 文件锁，�
 
 - `f2489358` 的三条真实业务回复通过 MiniMax TTS 合成，三次流式打断均通过在途窗口判据。数据与真人验收边界见 [QA 交接 §5](reviews/2026-08-30-qa-closeout-handoff.md#5-当前活项)。
 - 同一源码的 dev release APK 经标准构建并通过独立验签与包内身份核对，安装包路径和 SHA-256 见 [Android 总表](design/2026-09-14-android-remaining-todos.md#2026-11-28-长对话压测入口)。设备性能和听感待真机取证。
+
+## 2026-11-29 OPPO 长对话与真人唤醒
+
+- `d7d1bc90` 增加长中文和嵌套卡片负载、JS 定时器延迟与 FlashList 布局提交计数。OPPO 上完成 50/500 条纯文字和图文对照，并在恢复的常驻包 `521270e0b` 上核对真实长答与两轮真人唤醒。包指纹、分组读数、复测入口和设备恢复见 [OPPO 真机记录](reviews/2026-11-29-oppo-long-chat-device-validation.md)。

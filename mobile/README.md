@@ -123,6 +123,10 @@ dev launcher 都不在）。
 dev 变体在设置页的「开发者 → 长对话压测」提供 50 条和 500 条两档。也可直接打开 `xiaozhou://chat-benchmark?count=50` 或 `xiaozhou://chat-benchmark?count=500`。
 两档使用对话页的 `ChatMessageList` 和 `MessageBubble`。点「播放分片」会在最后一条合成回答中逐段追加文字，数据只保存在页面内存。测量时记录 APK 身份、设备姿态、消息条数及是否播放分片。
 
+图文档可用 `xiaozhou:///chat-benchmark?count=500&profile=rich&metrics=1` 打开。500 条包含 83 条长中文回答和 50 组嵌套卡片，50 条包含 8 条和 5 组。卡片支持展开。「开始采样」后执行滚动或播放分片，「结束采样」回读结果。保留页面上的采样按钮并让它闲置，可测同一包的关闭档。
+
+`js_lag_p95_ms` 和 `js_lag_max_ms` 表示 JS 定时器相对 100 ms 周期的延迟。`list_layout_commits` 只统计 FlashList 的布局提交回调。采样在离开页面、应用退到后台或满 90 秒时自动结束。取系统绘制帧、进程内存与 JS 线程 CPU 的方法见 [OPPO 真机记录](../docs/reviews/2026-11-29-oppo-long-chat-device-validation.md)。
+
 ## 连接后端
 
 App 连**云栈**（不需要本地 Docker）：引导页选「云栈」填 Tailnet FQDN

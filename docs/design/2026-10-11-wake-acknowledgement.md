@@ -73,4 +73,4 @@ Android 真车验收后再决定 HMI 要不要也走「一口气说完不应答�
   唤醒阶段没有读者、开听时清零，真正挡误定稿的是终点那一道。
 - 设备：OPPO PEUM00（test）装 `xiaozhou-companion-prod-release-521270e0b-20261011-2332.apk`（SHA-256 `b9e11b88…044d`，设备与本地一致）；
   启动后免唤醒进待命，约 7 s 合成好唤醒应答 5 句、退场应答 3 句（logcat `[handsfree] cues ready 5 3`，只记条数），无崩溃。
-  Xiaomi（compare）仍是 `b79daa46b`。唤醒后的听感（「我在」、一口气说完不回应答、应答不被当成用户的话）由用户真机 / 真车验收。
+  10 月 11 日 Xiaomi（compare）包为 `b79daa46b`。2026-11-29 OPPO 用户确认停顿有应答、一口气说顺畅直答。两次问时的服务端输入均为问句，同一窗口另有一条短输入取消。完整语音串音率与车内声学仍待专门采样。[真人记录](../reviews/2026-11-29-oppo-long-chat-device-validation.md#真人唤醒)

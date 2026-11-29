@@ -1,6 +1,6 @@
 # AR09：UI 性能与 release 观测实施方案
 
-> 状态：**草案，未实施、未取得新性能读数**；日期：2026-09-09。
+> 2026-09-09 为方案日期。工程批与分场景进度见[余项记录](2026-09-10-ar-residuals-closeout.md)。2026-11-29 的 OPPO P1 读数见[长对话真机记录](../reviews/2026-11-29-oppo-long-chat-device-validation.md)。
 > 交付对象：mobile UI/原生工程与 QA。对应 R11 常驻负载、失效视图更新和观测缺口。
 > 总依赖见[接续路线](2026-09-09-android-ar06-ar11-execution-roadmap.md)；工程基线可固定当前实际语音默认；正式签收取 AR04 宿主、AR06 检查以及 AR07/08 最终选定代码。
 
