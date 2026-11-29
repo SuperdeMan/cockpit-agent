@@ -10,7 +10,7 @@ import { textStyle } from '../../ui/tokens'
 import { MessageBubble, type BubbleProps } from './MessageBubble'
 
 type ListProps = Pick<FlashListProps<Msg>,
-  'data' | 'onScroll' | 'onContentSizeChange' | 'onViewableItemsChanged' | 'viewabilityConfig' | 'extraData'>
+  'data' | 'onScroll' | 'onContentSizeChange' | 'onViewableItemsChanged' | 'viewabilityConfig' | 'extraData' | 'onCommitLayoutEffect'>
 type Props = ListProps & {
   listRef?: Ref<FlashListRef<Msg>>
   p: Palette
