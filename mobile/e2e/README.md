@@ -6,14 +6,28 @@ maestro test mobile/e2e/ --include-tags online    # 需真栈（target=cloud + �
 maestro test mobile/e2e/01-text-weather.yaml      # 单条
 ```
 
-## 运行前提（缺一条就会以看起来无关的方式失败）
+## 03 断网入队与补达
+
+完整验收在 OPPO 的正常聊天页运行，适用于自带 JS 的签名 APK。主机经 USB 操作手机，并独立读取云端 collector。预检查包指纹、通话、USB、初始网络及已连接的聊天输入框。先打开聊天页，保留空草稿。下例的两个 SHA 属于 2026-11-29 的 prod 常驻包与云端发布。
+
+```powershell
+$versions = @('--expected-release', 'f24893586f163599abf00d27c19ddc73233cc6bf', '--apk-sha256', '275417c058bf8b924d0393a04475604a9cacc2ff4e4b88866d53c493282a2340')
+python -X utf8 -m scripts.probe_mobile_offline_resend @versions --out .artifacts/mobile-e02/preflight.json
+python -X utf8 -m scripts.probe_mobile_offline_resend @versions --exercise-network --recover-vpn --out .artifacts/mobile-e02/run-1.json
+```
+
+第二条命令每次执行一轮，需已获临时修改手机网络的授权。每次使用新的证据文件名。开启飞行模式后若 Wi-Fi 仍开，脚本暂时关闭它。手机失去云端链路且 App 显示断连后，脚本在聊天框输入并发送一条带唯一标记的只读问题。验收同时检查队列项、等待气泡和断网期间云端零匹配。网络开关在退出离线阶段时恢复，包含失败路径。只有单独允许重启原 VPN 时才传 `--recover-vpn`。
+
+重连后须在同一 App 进程中看到完整的本轮回复，collector 中须恰好有一个成功 trace、零动作。额外观察 15 秒，再次核对唯一性。报告记录网络是否自行恢复，以及是否重启过 VPN。已有 Maestro 驱动时，可用 [03 界面复核](03-offline-resend.yaml) 对含本轮标记的助手气泡作附加检查，将报告的 `reference` 传为 `E02_REFERENCE`。普通 Maestro 标签批次和离线 CI 继续各跑自己的用例。
+
+## Maestro 开发包运行前提
 
 1. **Metro 在跑**：`cd mobile && npx expo start --dev-client`
 2. **`adb reverse tcp:8081 tcp:8081`**（真机走 USB 时必须）。⚠ 设备 USB 抖一下这条就没了，
    症状是 dev-client 报 `ConnectException`——**看起来像 Metro 挂了**（坑账 §9.37 同族）。
-3. **云栈可达**（`online` 那三条）：`python scripts/dev_stack.py target show` = cloud，
+3. **云栈可达**（`online` 用例）：`python scripts/dev_stack.py target show` = cloud，
    设备上的 Tailscale 已登录同一 tailnet。
-4. 每条 flow 都先跑 `subflows/open-app.yaml` 经 dev-client 深链连 Metro。**这不是仪式**：
+4. 开发包 flow 先跑 `subflows/open-app.yaml` 经 dev-client 深链连 Metro。**这不是仪式**：
    dev build 的 `launchApp` 打开的是 DevLauncherActivity，被测对象根本没在跑，
    而失败信息看起来像「App 里没有这个按钮」。
 
@@ -403,14 +417,7 @@ maestro hierarchy     # 主屏能不能拿到完整树、testID 有没有落成�
 
 - **驱动用 testID，断言用文本**：文案会变（Aurora 那批重画过发送键），而断言要验的
   正是语义内容。
-- **flow ③ 的「补达」只能断言挂起态消失**（`msg-pending`）：断言回答文本会被**用户自己
-  那条气泡**满足（同一句话同时在屏上），立刻绿而消息可能还卡在队列里。
-- **flow ③ 断网后必须等够 ~45 秒再发**：RN 的 WebSocket 在飞行模式下 `onclose` 不来，
-  连接靠 App 探活判死（4s 超时档实测 **25.7s**；2026-09-12 起单次超时 8s，判死更晚）。早发的那条会落进
-  已知残留窗口、根本不入队——2026-09-14 起它会在判死那一刻被结算成「发送状态未知」+ 重发
-  （`settleLinkLost`），`msg-pending` 也会消失，所以 flow 末尾多了 `bubble-resend` 不可见的断言：
-  等得不够长 flow 诚实地红，红的原因是那个已知窗口、不是回归。计时器不再用 `waitForAnimationToEnd`
-  （光球 2026-09-13 起空闲 30s 静置，画面会静），改成等一个永不出现的元素 + `optional: true`。
+- 旧 flow 03 以固定等待和挂起消失判断补达。2026-11-29 的入口按实际断连、入队、唯一云端 trace 和本轮助手回复取证，见[断网入队与补达](#03-断网入队与补达)。
 
 ## 为什么有第四条离线冒烟
 

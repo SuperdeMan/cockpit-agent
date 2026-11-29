@@ -1,0 +1,343 @@
+"""OPPO 真机断网入队与补达（E-02）。默认只读，实际断网使用 --exercise-network。
+
+从仓库根以 python -m scripts.probe_mobile_offline_resend 运行。完整协议见 mobile/e2e/README.md。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
+
+from scripts.dev_stack_lib import read_root_env
+from scripts.e2e_target import endpoint_environment, resolve_e2e_target
+from scripts.probe_history_window import _http_json
+from scripts.probe_qa_long_sessions import cloud_release_snapshot
+from scripts.probe_ui_perf import PKG, adb_path
+
+ROOT = Path(__file__).resolve().parents[1]
+VPN = "com.tailscale.ipn"
+EMPTY_COMPOSER = {"", "输入文字，或按住说话…", "和小舟说点什么…"}
+
+
+def require(ok: bool, message: str) -> None:
+    if not ok:
+        raise RuntimeError(message)
+
+
+def wait_for(read, accept, timeout, description):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = read()
+        if accept(value):
+            return value
+        if time.monotonic() >= deadline:
+            raise TimeoutError(description)
+        time.sleep(1)
+
+
+def nodes(screen, test_id=None):
+    return [node for node in screen.iter("node") if node.get("package") == PKG
+            and (test_id is None or node.get("resource-id", "").split("/")[-1] == test_id)]
+
+
+def content(node):
+    return (node.get("text") or node.get("content-desc") or "").strip()
+
+
+def one(screen, test_id):
+    found = nodes(screen, test_id)
+    require(len(found) == 1, f"找不到唯一的 {test_id}")
+    return found[0]
+
+
+def transport(screen):
+    for node in nodes(screen, "health-dot"):
+        label = node.get("content-desc", "")
+        for word, state in (("连接正常", "online"), ("连接重连中", "reconnecting"), ("连接已断开", "offline")):
+            if word in label:
+                return state
+    return "unknown"
+
+
+def queued(screen, question):
+    # 只看本次输入、真实队列和等待气泡。普通的「连接断开，消息会排队」胶囊还没有消息入队。
+    has_question = any(content(n) == question for n in nodes(screen) if n.get("class") != "android.widget.EditText")
+    queue_item = nodes(screen, "dock-queue") or any("条消息排队中" in content(n) for n in nodes(screen))
+    return has_question and bool(queue_item) and bool(nodes(screen, "msg-pending"))
+
+
+def bounds(node):
+    points = list(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
+    require(len(points) == 4 and points[2] > points[0] and points[3] > points[1], "控件不在可点击范围")
+    return points
+
+
+def displayed_reply(screen, question, speech):
+    """避免历史同文气泡误过。回复须属于本次 nonce，或位于本次新问句下方。"""
+    target = "".join(speech.split())
+    if not target or transport(screen) != "online" or nodes(screen, "dock-queue"):
+        return False
+    question_rows = [n for n in nodes(screen) if content(n) == question and n.get("class") == "android.widget.TextView"]
+    nonce = question.split()[-1].rstrip(".")
+    for answer in nodes(screen, "bubble-text"):
+        if "".join(content(answer).split()) != target:
+            continue
+        if nonce.lower() in speech.lower():
+            return True
+        if any(bounds(q)[3] <= bounds(answer)[1] for q in question_rows):
+            return True
+    return False
+
+
+class Phone:
+    def __init__(self):
+        self.adb = adb_path()
+        self.serial = subprocess.check_output(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(ROOT / "scripts/mobile_device.ps1"), "-Role", "test"], text=True,
+        ).strip()
+        # 断网后仍须能从主机恢复。Windows 有些 USB 驱动的 get-devpath 只回 unknown。
+        direct = subprocess.run([self.adb, "-d", "get-serialno"], capture_output=True, text=True)
+        physical = self.command("get-devpath").startswith("usb:")
+        require(physical or (direct.returncode == 0 and direct.stdout.strip() == self.serial), "需要可确认的 OPPO USB 连接")
+        require(self.shell("getprop ro.product.manufacturer").upper() == "OPPO", "目标不是 OPPO")
+
+    def command(self, *args, timeout=15):
+        result = subprocess.run([self.adb, "-s", self.serial, *args], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=timeout)
+        require(result.returncode == 0, "OPPO ADB 操作失败")
+        return result.stdout.strip()
+
+    def shell(self, command):
+        return self.command("shell", command)
+
+    def screen(self):
+        try:
+            raw = self.command("exec-out", "uiautomator", "dump", "--compressed", "/dev/tty")
+        except subprocess.TimeoutExpired:
+            return ET.Element("hierarchy")
+        start, end = raw.find("<?xml"), raw.rfind("</hierarchy>")
+        if start < 0 or end < start:
+            return ET.Element("hierarchy")
+        try:
+            return ET.fromstring(raw[start:end + len("</hierarchy>")])
+        except ET.ParseError:
+            return ET.Element("hierarchy")
+
+    def tap(self, node):
+        x1, y1, x2, y2 = bounds(node)
+        self.shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+
+    def radios(self):
+        wifi = self.shell("cmd wifi status").partition("\n")[0].strip()
+        return {"airplane": self.shell("settings get global airplane_mode_on"),
+                "wifi": {"Wifi is enabled": True, "Wifi is disabled": False}.get(wifi),
+                "mobile_data": self.shell("settings get global mobile_data")}
+
+    def restore(self, before):
+        if self.shell("settings get global airplane_mode_on") != before["airplane"]:
+            self.shell("cmd connectivity airplane-mode disable")
+        wait_for(lambda: self.shell("settings get global airplane_mode_on"), lambda v: v == "0", 12, "飞行模式未恢复")
+        if self.radios()["wifi"] != before["wifi"]:
+            self.shell("svc wifi " + ("enable" if before["wifi"] else "disable"))
+        return wait_for(self.radios, lambda v: v == before, 20, "手机网络开关与试前不一致")
+
+    def package_hash(self):
+        path = self.shell(f"pm path {PKG}")
+        require(bool(re.fullmatch(r"package:/[A-Za-z0-9/+=~@_,.:-]+\.apk", path)), "无法定位唯一安装包")
+        return self.shell("sha256sum " + path.removeprefix("package:")).split()[0]
+
+    def vpn_running(self):
+        return bool(self.shell(f"pidof {VPN} || true"))
+
+    def edge_reachable(self, host, port):
+        # 主机和端口来自 cloud_endpoints 已校验的项目配置，只建立到该入口的 TCP 连接。
+        result = subprocess.run([self.adb, "-s", self.serial, "shell", f"toybox nc -w 2 -W 2 {host} {port} </dev/null"],
+                                capture_output=True, timeout=7)
+        return result.returncode == 0
+
+    def restore_vpn(self):
+        activity = self.shell(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                              f"-c android.intent.category.LAUNCHER {VPN}").splitlines()[-1]
+        require(bool(re.fullmatch(r"com\.tailscale\.ipn/[.\w]+", activity)), "找不到原 VPN 的启动入口")
+        self.shell(f"am force-stop {VPN}")
+        try:
+            self.shell(f"am start -W -n {activity}")
+            time.sleep(2)
+        finally:
+            self.shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity")
+
+
+@contextmanager
+def offline_window(phone, before, event, recover_link):
+    event("airplane_enable_intent", True)
+    try:
+        phone.shell("cmd connectivity airplane-mode enable")
+        offline = wait_for(phone.radios, lambda v: v["airplane"] == "1" and isinstance(v["wifi"], bool),
+                           12, "飞行模式没有开启")
+        if offline["wifi"]:
+            phone.shell("svc wifi disable")
+            event("wifi_temporarily_disabled", True)
+        wait_for(phone.radios, lambda v: v["airplane"] == "1" and v["wifi"] is False, 15, "未确认无线网络关闭")
+        yield
+    finally:
+        restored = phone.restore(before)
+        event("restored_radios", restored)
+        recover_link()
+
+
+def exact_matches(collector, question, since):
+    query = urllib.parse.urlencode({"q": question, "since": since, "limit": 20})
+    result = _http_json(f"{collector}/api/search?{query}", timeout=8)
+    rows = result if isinstance(result, list) else result.get("items", result.get("rows", []))
+    return [row for row in rows if row.get("user_text") == question]
+
+
+def one_trace(rows):
+    if not rows:
+        return None
+    require(len(rows) == 1, "同一条离线消息有多个云端记录")
+    trace = rows[0].get("trace_id", "")
+    require(bool(re.fullmatch(r"[0-9a-fA-F]{16,32}", trace)), "云端 trace 标识无效")
+    return trace
+
+
+def check_release(sha):
+    status = cloud_release_snapshot(sha)
+    require(not status["failures"], "云端版本或健康状态与预期不一致")
+
+
+def exercise(phone, initial, host, port, collector, allow_vpn_recovery, event):
+    question = f"Please repeat this reference in your reply. Q{secrets.token_hex(5).upper()}."
+    since = int(time.time() * 1000) - 2000
+    event("question", question)
+    reference = question.split()[-1].rstrip(".")
+    event("reference", reference)
+    require(not exact_matches(collector, question, since), "提问标记已存在")
+    def recover_link():
+        try:
+            wait_for(lambda: phone.edge_reachable(host, port), bool, 40, "原云端链路未自行恢复")
+        except TimeoutError:
+            if not allow_vpn_recovery or not initial["vpn_was_running"]:
+                raise
+            event("vpn_restart_used", True)
+            phone.restore_vpn()
+            wait_for(lambda: phone.edge_reachable(host, port), bool, 45, "VPN 恢复后云端仍不可达")
+        event("edge_reachable_after", True)
+
+    with offline_window(phone, initial["radios"], event, recover_link):
+        require(not phone.edge_reachable(host, port), "手机仍可连接云端入口")
+        screen = wait_for(phone.screen, lambda s: transport(s) in ("offline", "reconnecting"), 65, "App 未确认断连")
+        event("offline_transport", transport(screen))
+        box = one(screen, "composer-input")
+        require(box.get("text", "") in EMPTY_COMPOSER, "输入框已有其他草稿")
+        phone.tap(box)
+        phone.shell("input text '" + question.replace(" ", "%s") + "'")
+        wait_for(phone.screen, lambda s: any(n.get("text") == question for n in nodes(s, "composer-input")),
+                 12, "离线输入回读失败")
+        ime = phone.shell("dumpsys input_method | grep -E 'mInputShown=|mIsInputViewShown=' || true")
+        if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:
+            phone.shell("input keyevent KEYCODE_BACK")
+        screen = wait_for(phone.screen, lambda s: any(n.get("text") == question for n in nodes(s, "composer-input"))
+                          and any(n.get("content-desc") == "发送" for n in nodes(s, "composer-send")),
+                          12, "发送键未就绪")
+        require(transport(screen) in ("offline", "reconnecting"), "发送前断连事实失效")
+        event("send_tap_intent", True)
+        phone.tap(one(screen, "composer-send"))
+        wait_for(phone.screen, lambda s: queued(s, question), 25, "本条消息的队列和等待气泡未同时出现")
+        event("queue_seen", True)
+        offline_count = len(exact_matches(collector, question, since))
+        event("matching_turns_offline", offline_count)
+        require(offline_count == 0, "恢复网络前消息已到服务端")
+
+    trace = wait_for(lambda: one_trace(exact_matches(collector, question, since)), bool, 95, "队列未补达到云端")
+    event("trace_id", trace)
+    def finished_turn():
+        turn = _http_json(f"{collector}/api/turns/{trace}", timeout=8)["turn"]
+        require(turn.get("status") not in ("cancelled", "error", "failed"), "本条请求以失败或取消终结")
+        return turn if turn.get("status") == "ok" and turn.get("speech") else None
+    turn = wait_for(finished_turn, bool, 75, "云端尚无终态回复")
+    require(turn.get("user_text") == question and turn["status"] == "ok" and int(turn.get("actions") or 0) == 0,
+            "匹配轮业务状态或动作数不符合只读测试")
+    speech = turn["speech"]
+    wait_for(phone.screen, lambda s: displayed_reply(s, question, speech), 80, "手机未显示本轮完整回复")
+    event("reply", {"status": turn["status"], "actions": 0, "characters": len(speech),
+                    "sha256": hashlib.sha256(speech.encode()).hexdigest(), "matched_on_screen": True,
+                    "reference_echoed": reference.lower() in speech.lower()})
+    time.sleep(15)
+    require(one_trace(exact_matches(collector, question, since)) == trace, "稳定期后重复或丢失")
+    require(phone.shell(f"pidof {PKG}") == initial["pid"], "补达过程中 App 进程被替换")
+    require(phone.radios() == initial["radios"], "回读时手机网络开关与试前不同")
+    event("stable_matching_turns", 1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected-release", required=True)
+    parser.add_argument("--apk-sha256", required=True)
+    parser.add_argument("--out", type=Path, required=True, help="本次新建的 JSON 证据文件")
+    parser.add_argument("--exercise-network", action="store_true", help="经授权后执行一次临时断网")
+    parser.add_argument("--recover-vpn", action="store_true", help="原 VPN 链路未恢复时允许重启已有进程")
+    args = parser.parse_args()
+    require(bool(re.fullmatch(r"[0-9a-f]{40}", args.expected_release)), "需要完整 release SHA")
+    require(bool(re.fullmatch(r"[0-9a-f]{64}", args.apk_sha256)), "需要 APK SHA-256")
+    env = dict(os.environ)
+    env.update(read_root_env(ROOT, {"TAILNET_FQDN"}))
+    target = resolve_e2e_target(ROOT, explicit=None, environ=env)
+    require(target.name == "cloud", "此设备验收使用云端目标")
+    urls = endpoint_environment(target)
+    edge = urllib.parse.urlsplit(urls["WS_URL"])
+    check_release(args.expected_release)
+    phone = Phone()
+    calls = re.findall(r"mCallState=(\d+)", phone.shell("dumpsys telephony.registry"))
+    require(calls and set(calls) == {"0"}, "通话状态不允许断网")
+    radios = phone.radios()
+    require(radios["airplane"] == "0" and isinstance(radios["wifi"], bool)
+            and phone.package_hash() == args.apk_sha256, "初始网络状态或包身份不符")
+    require(phone.edge_reachable(edge.hostname, edge.port), "OPPO 无法连接配置的云端入口")
+    screen = wait_for(phone.screen, lambda s: transport(s) == "online" and len(nodes(s, "composer-input")) == 1,
+                      40, "请先在 OPPO 正常聊天页建立连接")
+    require(one(screen, "composer-input").get("text", "") in EMPTY_COMPOSER, "输入框已有其他草稿")
+    require(not nodes(screen, "dock-queue") and not nodes(screen, "msg-pending"), "已有其他请求在排队或等待回复")
+    collector = urls["COLLECTOR_URL"].rstrip("/")
+    exact_matches(collector, f"preflight-{secrets.token_hex(5)}", int(time.time() * 1000))
+    initial = {"radios": radios, "pid": phone.shell(f"pidof {PKG}"), "vpn_was_running": phone.vpn_running()}
+    report = {"schema_version": 1, "mode": "exercise" if args.exercise_network else "preflight",
+              "started_ms": int(time.time() * 1000), "device_role": "OPPO test", "model": phone.shell("getprop ro.product.model"),
+              "apk_sha256": args.apk_sha256, "release_sha": args.expected_release, **initial, "vpn_restart_used": False,
+              "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              "runner_commit": subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("x", encoding="utf-8") as output:
+        json.dump(report, output, ensure_ascii=False)
+
+    def record(field, value):
+        report[field] = value
+        tmp = args.out.with_suffix(args.out.suffix + ".tmp")
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(args.out)
+
+    try:
+        if args.exercise_network:
+            exercise(phone, initial, edge.hostname, edge.port, collector, args.recover_vpn, record)
+            check_release(args.expected_release)
+            require(phone.package_hash() == args.apk_sha256, "验收前后安装包不同")
+        record("status", "passed")
+    except (OSError, RuntimeError, ValueError, KeyboardInterrupt) as exc:
+        record("status", "failed")
+        record("failure", str(exc) if isinstance(exc, (RuntimeError, TimeoutError)) else type(exc).__name__)
+        raise
+    print(f"{report['mode']} passed，证据 {args.out}")
+
+
+if __name__ == "__main__":
+    main()
